@@ -37,6 +37,7 @@ import { prevenirClientParDefaut } from '../../lib/relances-texte'
 import { tauxSelonGrille, expliquerGrille } from '../../lib/apporteur'
 import { erreurAffichable, ecrireOuSignaler } from '../../lib/erreurs'
 import Portail from '../../components/Portail'
+import PrestationUrbanismePanel from '../../components/chantier/PrestationUrbanismePanel'
 
 // Liste des entités supprimées avec un chantier — source unique des 2 libellés
 // (confirm de suppression + sous-titre du bouton), pour éviter qu'ils divergent.
@@ -3004,6 +3005,22 @@ export default function FicheChantier({ params }) {
     () => Object.fromEntries((devis || []).map(d => [d.id, calculateDevisFinance(d, dossier)])),
     [devis, dossier]
   )
+  // Prestation « dossier urbanisme » (une par dossier, contrainte en base). Mise à jour
+  // locale après écriture : row = ligne enregistrée, null = supprimée.
+  const prestationUrba = (dossier?.prestations_partenaires || []).find(p => p.type === 'urbanisme') || null
+  const majPrestationUrba = (row) => setDossier(d => {
+    const autres = (d.prestations_partenaires || []).filter(p => p.type !== 'urbanisme')
+    return { ...d, prestations_partenaires: row ? [...autres, row] : autres }
+  })
+  // Case « réglé le… » d'une date de règlement (client ou partenaire). Échec → visible.
+  const setReglementUrba = async (champ, date) => {
+    if (!prestationUrba) return
+    const { data, error } = await supabase.from('prestations_partenaires')
+      .update({ [champ]: date }).eq('id', prestationUrba.id).select().single()
+    if (error) { setErreur(`Dossier urbanisme : ${erreurAffichable(error)}`); return }
+    majPrestationUrba(data)
+  }
+
   const honorairesCourtage = finDossier.honoraires.courtage.ttc
   const honorairesAMO      = finDossier.honoraires.courtage.ttc + finDossier.honoraires.soldeAmo.ttc
   const honorairesCourtagePrev = finDossier.honorairesPrevi.courtage.ttc
@@ -4782,6 +4799,17 @@ export default function FicheChantier({ params }) {
 
         </div>
 
+        {/* Dossier urbanisme (prestation partenaire) — paramétrage ; règlements dans Suivi financier. */}
+        <PrestationUrbanismePanel
+          dossierId={dossier.id}
+          prestation={prestationUrba}
+          artisans={artisans}
+          partAgente={finDossier.settings.partAgente}
+          setErreur={setErreur}
+          onSaved={majPrestationUrba}
+          fmt={fmt}
+        />
+
         {/* Honoraires client (restylé tokens) */}
         {['courtage', 'amo'].includes(dossier.typologie) && totalDevisTTCRecus > 0 && (
           <div className="card" style={{padding:0, overflow:'hidden'}}>
@@ -5308,6 +5336,45 @@ export default function FicheChantier({ params }) {
                   {honoPdfSlot('frais_consultation')}
                 </>
               )}
+
+              {/* Dossier urbanisme — règlements (paramétrage dans l'onglet Devis & artisans).
+                  Facturé : client → CTP, puis CTP → partenaire. Offert : offreur → partenaire. */}
+              {prestationUrba && (() => {
+                const p = prestationUrba
+                const partenaire = artisans.find(a => a.id === p.artisan_id)?.entreprise || 'partenaire'
+                return p.statut === 'facture' ? (
+                  <>
+                    <EcheanceRow
+                      label="Dossier urbanisme — règlement client"
+                      sub={`${fmt(p.prix_client_ttc)} TTC${p.date_facture ? ` · facturé le ${fmtD(p.date_facture)}` : ''}`}
+                      statut={p.date_reglement_client ? 'regle' : 'en_attente'}
+                      date={p.date_reglement_client || null}
+                      onSetPaid={d => setReglementUrba('date_reglement_client', d)}
+                      onUnsetPaid={() => setReglementUrba('date_reglement_client', null)}
+                      fmtDateFn={fmtD}
+                    />
+                    <EcheanceRow
+                      label={`Dossier urbanisme — règlement à ${partenaire}`}
+                      sub={`${fmt(p.cout_partenaire)} (sans TVA)`}
+                      statut={p.date_reglement_partenaire ? 'regle' : 'en_attente'}
+                      date={p.date_reglement_partenaire || null}
+                      onSetPaid={d => setReglementUrba('date_reglement_partenaire', d)}
+                      onUnsetPaid={() => setReglementUrba('date_reglement_partenaire', null)}
+                      fmtDateFn={fmtD}
+                    />
+                  </>
+                ) : (
+                  <EcheanceRow
+                    label={`Dossier urbanisme offert — règlement à ${partenaire}`}
+                    sub={`${fmt(p.cout_partenaire)} (sans TVA) · payé par ${p.offert_par === 'agente' ? "l'agente" : 'la société'}`}
+                    statut={p.date_reglement_partenaire ? 'regle' : 'en_attente'}
+                    date={p.date_reglement_partenaire || null}
+                    onSetPaid={d => setReglementUrba('date_reglement_partenaire', d)}
+                    onUnsetPaid={() => setReglementUrba('date_reglement_partenaire', null)}
+                    fmtDateFn={fmtD}
+                  />
+                )
+              })()}
 
               {/* Honoraires courtage — AMO, ou courtage SANS travaux supplémentaires (inchangé) */}
               {(dossier.typologie === 'amo' || (dossier.typologie === 'courtage' && suiviCourtageTS.length === 0)) && (

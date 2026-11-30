@@ -9,6 +9,10 @@ export const ROYALTIES_RATE = 0.05
 export const COURTAGE_STANDARD = 0.06
 export const AMO_STANDARD = 0.09
 export const DEFAULT_PART_AGENTE = 0.5   // part agente par défaut (référent non-admin)
+// Prestation « dossier urbanisme » : valeurs PROPOSÉES à la saisie (modifiables, stockées
+// sur la ligne). prix client en TTC ; coût partenaire SANS TVA (auto-entrepreneur).
+export const URBANISME_PRIX_CLIENT_TTC_DEFAUT = 500
+export const URBANISME_COUT_PARTENAIRE_DEFAUT = 300
 
 // ─────────────────────────────────────────────────────────────────────────────
 // UTILITAIRES
