@@ -70,7 +70,7 @@ export async function POST(request) {
 
     const { data: dossier, error: dossierError } = await getSupabaseAdmin()
       .from('dossiers')
-      .select('*, referente:profiles!dossiers_referente_id_fkey(id, prenom, nom, email, telephone), client:clients(*), agence:agences!dossiers_agence_id_fkey(nom, ville, adresse, code_postal, telephone, societe:societes(nom_societe, siret, rcs))')
+      .select('*, referente:profiles!dossiers_referente_id_fkey(id, prenom, nom, email, telephone), client:clients(*), agence:agences!dossiers_agence_id_fkey(nom, ville, adresse, code_postal, telephone, societe:societes(nom_societe, siret, rcs)), prestations_partenaires!prestations_partenaires_dossier_id_fkey(*)')
       .eq('id', dossierId)
       .single()
 

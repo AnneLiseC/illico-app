@@ -443,7 +443,7 @@ export async function GET(req) {
         const { data: devisDossier } = await getSupabaseAdmin()
           .from('devis_artisans').select('*, artisan:artisans(*)').eq('dossier_id', dossierId)
         const { data: dossierComplet } = await getSupabaseAdmin()
-          .from('dossiers').select('*, client:clients(*), referente:profiles!referente_id(*), agences(*)')
+          .from('dossiers').select('*, client:clients(*), referente:profiles!referente_id(*), agences(*), prestations_partenaires!prestations_partenaires_dossier_id_fkey(*)')
           .eq('id', dossierId).maybeSingle()
         if (dossierComplet) {
           // Rendu À L'INSTANT de l'envoi : « le récapitulatif à jour au moment du mail »

@@ -3008,6 +3008,12 @@ export default function FicheChantier({ params }) {
   // Prestation « dossier urbanisme » (une par dossier, contrainte en base). Mise à jour
   // locale après écriture : row = ligne enregistrée, null = supprimée.
   const prestationUrba = (dossier?.prestations_partenaires || []).find(p => p.type === 'urbanisme') || null
+  // Récap (onglet Devis) : prix CLIENT TTC uniquement. Facturé → dans tous les totaux ;
+  // offert → seulement au tarif standard (AMO plein tarif), comme les remises.
+  const urbaPrixTTC    = Number(prestationUrba?.prix_client_ttc) || 0
+  const urbaFactureTTC = prestationUrba?.statut === 'facture' ? urbaPrixTTC : 0
+  const urbaOffertTTC  = prestationUrba?.statut === 'offert' ? urbaPrixTTC : 0
+  const urbaStdTTC     = urbaFactureTTC + urbaOffertTTC
   const majPrestationUrba = (row) => setDossier(d => {
     const autres = (d.prestations_partenaires || []).filter(p => p.type !== 'urbanisme')
     return { ...d, prestations_partenaires: row ? [...autres, row] : autres }
@@ -4889,7 +4895,8 @@ export default function FicheChantier({ params }) {
                         <div className="recap-col-head"><span>Courtage seul</span><span className="recap-col-pct">{tauxCourtagePct}%</span></div>
                         <div className="recap-kv"><span>Travaux TTC</span><span className="tnum">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus) : fmt(totalDevisTTCSignes)}</span></div>
                         <div className="recap-kv"><span>Honoraires ({tauxCourtagePct}%)</span><span className="tnum">{recapAff === 'previsionnel' ? fmt(honorairesCourtagePrev) : fmt(honorairesCourtage)}</span></div>
-                        <div className="recap-total"><span>Total chantier</span><span className="tnum recap-total-val">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus + honorairesCourtagePrev + (fraisDansTotal ? fraisTTC : 0)) : fmt(totalDevisTTCSignes + honorairesCourtage + (fraisDansTotal ? fraisTTC : 0))}</span></div>
+                        {urbaFactureTTC > 0 && <div className="recap-kv"><span>Dossier urbanisme</span><span className="tnum">{fmt(urbaFactureTTC)}</span></div>}
+                        <div className="recap-total"><span>Total chantier</span><span className="tnum recap-total-val">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus + honorairesCourtagePrev + (fraisDansTotal ? fraisTTC : 0) + urbaFactureTTC) : fmt(totalDevisTTCSignes + honorairesCourtage + (fraisDansTotal ? fraisTTC : 0) + urbaFactureTTC)}</span></div>
                       </div>
                     )}
                     {/* Colonne 2 — + AMO plein tarif (15%) */}
@@ -4898,16 +4905,18 @@ export default function FicheChantier({ params }) {
                         <div className="recap-col-head"><span>+ AMO plein tarif</span><span className="recap-col-pct">15%</span></div>
                         <div className="recap-kv"><span>Travaux TTC</span><span className="tnum">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus) : fmt(totalDevisTTCSignes)}</span></div>
                         <div className="recap-kv"><span>Honoraires (15%)</span><span className="tnum">{recapAff === 'previsionnel' ? fmt(finDossier.honorairesPrevi.standard.totalTTC) : fmt(finDossier.honoraires.standard.totalTTC)}</span></div>
-                        <div className="recap-total"><span>Total chantier</span><span className="tnum recap-total-val">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus + finDossier.honorairesPrevi.standard.totalTTC + (fraisDansTotal ? fraisTTC : 0)) : fmt(totalDevisTTCSignes + finDossier.honoraires.standard.totalTTC + (fraisDansTotal ? fraisTTC : 0))}</span></div>
+                        {urbaStdTTC > 0 && <div className="recap-kv"><span>Dossier urbanisme</span><span className="tnum">{fmt(urbaStdTTC)}</span></div>}
+                        <div className="recap-total"><span>Total chantier</span><span className="tnum recap-total-val">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus + finDossier.honorairesPrevi.standard.totalTTC + (fraisDansTotal ? fraisTTC : 0) + urbaStdTTC) : fmt(totalDevisTTCSignes + finDossier.honoraires.standard.totalTTC + (fraisDansTotal ? fraisTTC : 0) + urbaStdTTC)}</span></div>
                       </div>
                     )}
                     {/* Colonne 3 — + AMO remisé */}
-                    {dossier.typologie === 'amo' && tauxAmoPct !== AMO_STANDARD * 100 && (
+                    {dossier.typologie === 'amo' && (tauxAmoPct !== AMO_STANDARD * 100 || urbaOffertTTC > 0) && (
                       <div className="recap-col recap-col-remise">
                         <div className="recap-col-head"><span>+ AMO remisé</span><span className="recap-col-pct">{parseFloat((tauxCourtagePct + tauxAmoPct).toFixed(1))}%</span></div>
                         <div className="recap-kv"><span>Travaux TTC</span><span className="tnum">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus) : fmt(totalDevisTTCSignes)}</span></div>
                         <div className="recap-kv"><span>Honoraires ({parseFloat((tauxCourtagePct + tauxAmoPct).toFixed(1))}%)</span><span className="tnum">{recapAff === 'previsionnel' ? fmt(honorairesAMOPrev) : fmt(honorairesAMO)}</span></div>
-                        <div className="recap-total"><span>Total chantier</span><span className="tnum recap-total-val">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus + honorairesAMOPrev + (fraisDansTotal ? fraisTTC : 0)) : fmt(totalDevisTTCSignes + honorairesAMO + (fraisDansTotal ? fraisTTC : 0))}</span></div>
+                        {urbaFactureTTC > 0 && <div className="recap-kv"><span>Dossier urbanisme</span><span className="tnum">{fmt(urbaFactureTTC)}</span></div>}
+                        <div className="recap-total"><span>Total chantier</span><span className="tnum recap-total-val">{recapAff === 'previsionnel' ? fmt(totalDevisTTCRecus + honorairesAMOPrev + (fraisDansTotal ? fraisTTC : 0) + urbaFactureTTC) : fmt(totalDevisTTCSignes + honorairesAMO + (fraisDansTotal ? fraisTTC : 0) + urbaFactureTTC)}</span></div>
                       </div>
                     )}
                   </div>

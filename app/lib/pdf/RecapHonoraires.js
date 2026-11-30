@@ -132,6 +132,17 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
   const remiseFraisConso = fraisRembourse ? fraisTTC : 0
   const fraisComp      = totalFraisTable - remiseFraisConso // composante frais du total chantier
 
+  // ── Dossier urbanisme (prestation partenaire) — document CLIENT : seul le prix client TTC
+  // apparaît, jamais le coût partenaire, la marge ni un partage. Même logique que les
+  // remises : facturé → ligne incluse dans tous les TOTAL CHANTIER ; offert → inclus au
+  // tarif standard, ligne « Dossier urbanisme offert » en déduction, absent de votre tarif.
+  const urba         = (dossier?.prestations_partenaires || []).filter(p => p?.type === 'urbanisme')
+  const urbaFacture  = round2(urba.filter(p => p.statut === 'facture').reduce((s, p) => s + toNum(p.prix_client_ttc), 0))
+  const urbaOffert   = round2(urba.filter(p => p.statut === 'offert').reduce((s, p) => s + toNum(p.prix_client_ttc), 0))
+  const urbaStd      = round2(urbaFacture + urbaOffert)
+  const ligneUrba    = (montant, key) => (montant > 0 ? [ligneHon('Dossier urbanisme', montant, key)] : [])
+  const remiseUrba   = (color, key) => (urbaOffert > 0 ? [ligneRemise('Dossier urbanisme offert', urbaOffert, color, key)] : [])
+
   const isAMO   = typologie === 'amo'
   const hasNego = (devis || []).some(d => ['recu', 'a_modifier', 'en_attente'].includes(d?.statut))
   const showAMO = isAMO || hasNego // courtage : scénario AMO simulé si ≥1 devis en négociation
@@ -143,7 +154,7 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
   const remiseCourtageVal = round2(courtageStd - courtageReel - offertCourtage)
   // Le bloc « Tarif standard » barré s'affiche dès qu'il y a un écart à EXPLIQUER :
   // taux remisé OU honoraires offerts. Sans écart → strictement l'affichage actuel.
-  const showStdCourtage   = courtageRemise || offertCourtage > 0
+  const showStdCourtage   = courtageRemise || offertCourtage > 0 || urbaOffert > 0
 
   // ── TS-2 : ventilation courtage initial / travaux supplémentaires (courtage-only) ──
   // On REMPLACE la ligne courtage unique par : initial + une ligne par honoraires_courtage_ts.
@@ -189,8 +200,8 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
   // ── Scénario COURTAGE ──
   // « Tarif standard » = prix catalogue BRUT (aucune remise) → totalFraisTable (frais
   // NON déduits). « Votre tarif » = net → fraisComp (remise frais déduite).
-  const totalChCourtageStd  = baseTTC + courtageStd + totalFraisTable
-  const totalChCourtageReel = baseTTC + courtageReel + fraisComp
+  const totalChCourtageStd  = baseTTC + courtageStd + totalFraisTable + urbaStd
+  const totalChCourtageReel = baseTTC + courtageReel + fraisComp + urbaFacture
   const courtageChildren = [
     h(Text, { key: 't', style: S.blocTitleC }, `Courtage (${pct(COURTAGE_STANDARD)})`),
   ]
@@ -198,14 +209,17 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
     courtageChildren.push(
       h(Text, { key: 'ns', style: S.niveau }, 'Tarif standard'),
       ligneHon('Honoraires courtage — à la signature des devis', courtageStd, 'hs'),
+      ...ligneUrba(urbaStd, 'us'),
       totalChantier('TOTAL CHANTIER si COURTAGE (tarif standard)', totalChCourtageStd, { std: true }, 'tcs'),
       ...(remiseCourtageVal > 0 ? [ligneRemise(`Remise commerciale sur honoraire courtage${tauxEntreParentheses(COURTAGE_STANDARD - tauxCourtage)}`, remiseCourtageVal, BLEU, 'rem')] : []),
       ...(offertCourtage > 0 ? [ligneRemise(LBL_OFFERT, offertCourtage, BLEU, 'off')] : []),
+      ...remiseUrba(BLEU, 'uoff'),
       h(Text, { key: 'nr', style: S.niveau }, 'Votre tarif'),
       ...courtageReelLignes('cr'),
       ...(fraisTTC > 0 ? [mentionBase('mbc1')] : []),
       ...(remiseFraisConso > 0 ? [ligneRemise('Remise commerciale sur frais de consultation', remiseFraisConso, VIOLET, 'crf')] : []),
       ...(totalCourtageRedondant ? [] : [totalHon(pct(tauxCourtage), round2(courtageReel - remiseFraisConso), 'thr')]),
+      ...ligneUrba(urbaFacture, 'ur'),
       totalChantier('TOTAL CHANTIER si COURTAGE', totalChCourtageReel, { bg: BLEU }, 'tcr'),
     )
   } else {
@@ -214,6 +228,7 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
       ...(fraisTTC > 0 ? [mentionBase('mbc2')] : []),
       ...(remiseFraisConso > 0 ? [ligneRemise('Remise commerciale sur frais de consultation', remiseFraisConso, VIOLET, 'cnf')] : []),
       ...(totalCourtageRedondant ? [] : [totalHon(pct(tauxCourtage), round2(courtageReel - remiseFraisConso), 'thr')]),
+      ...ligneUrba(urbaFacture, 'un'),
       totalChantier('TOTAL CHANTIER si COURTAGE', totalChCourtageReel, { bg: BLEU }, 'tcr'),
     )
   }
@@ -257,11 +272,11 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
       : `Solde AMO (${pct(tauxAmoReel)}) — à l'avancement du chantier`
 
     // Même règle que le bloc courtage : on affiche le barré dès qu'il y a un écart.
-    const remise        = courtageRemise || amoRemise || offertAmo > 0
+    const remise        = courtageRemise || amoRemise || offertAmo > 0 || urbaOffert > 0
     const honStd        = courtageStd + amoStd
     const honReel       = courtageReel + soldeReel
-    const totalChAmoStd  = baseTTC + honStd + totalFraisTable   // standard = brut (frais non déduits)
-    const totalChAmoReel = baseTTC + honReel + fraisComp        // votre tarif = net
+    const totalChAmoStd  = baseTTC + honStd + totalFraisTable + urbaStd   // standard = brut (frais non déduits, urbanisme offert inclus)
+    const totalChAmoReel = baseTTC + honReel + fraisComp + urbaFacture    // votre tarif = net
     const tauxCombineStd  = COURTAGE_STANDARD + AMO_STANDARD
     const tauxCombineReel = tauxCourtage + tauxAmoReel
     const amoChildren = [
@@ -273,6 +288,7 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
         ligneHon(`Acompte AMO (${pct(COURTAGE_STANDARD)}) — à la signature des devis`, courtageStd, 'as'),
         ligneHon(`Solde AMO (${pct(AMO_STANDARD)}) — à l'avancement du chantier`, amoStd, 'ss'),
         totalHon(pct(tauxCombineStd), honStd, 'ths'),
+        ...ligneUrba(urbaStd, 'us'),
         totalChantier('TOTAL CHANTIER si AMO (tarif standard)', totalChAmoStd, { std: true }, 'tcs'),
       )
       // Transition standard → votre tarif : UNIQUEMENT de vraies baisses de prix (règle 1).
@@ -282,6 +298,7 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
       if (remiseCourtageVraie > 0) amoChildren.push(ligneRemise(`Remise commerciale sur honoraire courtage${tauxEntreParentheses(COURTAGE_STANDARD - tauxCourtage)}`, remiseCourtageVraie, BLEU, 'remc'))
       if (amoRemise && remiseAmoPlein > 0) amoChildren.push(ligneRemise(`Remise commerciale sur honoraire AMO${tauxEntreParentheses(AMO_STANDARD - tauxAmo)}`, remiseAmoPlein, ORANGE, 'rema'))
       if (offertAmo > 0)                 amoChildren.push(ligneRemise(LBL_OFFERT, offertAmo, ORANGE, 'offa'))
+      amoChildren.push(...remiseUrba(ORANGE, 'uoffa'))
       amoChildren.push(
         h(Text, { key: 'nr', style: S.niveau }, 'Votre tarif'),
         // Acompte AMO NET (remise frais déjà annoncée en transition) → Total = somme des lignes.
@@ -289,6 +306,7 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
         ...(fraisTTC > 0 ? [mentionBase('mba1')] : []),
         ligneHon(libelleSolde, soldeReel, 'sr'),
         totalHon(pct(tauxCombineReel), round2(honReel - remiseFraisConso), 'thr'),
+        ...ligneUrba(urbaFacture, 'ur'),
         totalChantier('TOTAL CHANTIER si AMO', totalChAmoReel, { bg: ORANGE_FONCE }, 'tcr'),
       )
     } else {
@@ -298,6 +316,7 @@ export default function RecapHonoraires({ dossier, devis, suiviFinancier, previe
         ligneHon(libelleSolde, soldeReel, 'sr'),
         ...(remiseFraisConso > 0 ? [ligneRemise('Remise commerciale sur frais de consultation', remiseFraisConso, VIOLET, 'anf')] : []),
         totalHon(pct(tauxCombineReel), round2(honReel - remiseFraisConso), 'thr'),
+        ...ligneUrba(urbaFacture, 'un'),
         totalChantier('TOTAL CHANTIER si AMO', totalChAmoReel, { bg: ORANGE_FONCE }, 'tcr'),
       )
     }
