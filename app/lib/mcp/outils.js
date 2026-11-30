@@ -247,7 +247,7 @@ export async function financesDuDossier(supabase, { reference, agence }) {
       // (même règle que le reste de l'outil : aucune part agente/admin exposée).
       prestations_partenaires: fin.prestations.lignes.map(l => ({
         type: l.type, statut: l.statut, prix_ht: l.prixHT, cout_partenaire: l.cout, marge_ht: l.marge,
-        date_reglement_client: l.dateEncaissement, date_reglement_partenaire: l.dateReglementPartenaire,
+        date_facture: l.dateFacture, date_reglement_client: l.dateEncaissement, date_reglement_partenaire: l.dateReglementPartenaire,
       })),
     },
     echeances: suivi

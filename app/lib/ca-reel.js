@@ -18,7 +18,7 @@
 // pour que la déduction apporteur s'applique. À périmètre égal, les 3 pages
 // (dashboard, stats, finances) affichent le même montant.
 // ─────────────────────────────────────────────────────────────────────────────
-import { calculateDossierFinance, calculateDevisFinance, getSignedDevis, calculateSoldeAmoReel, calculateCourtageReel } from './finance'
+import { calculateDossierFinance, calculateDevisFinance, getSignedDevis, calculateSoldeAmoReel, calculateCourtageReel, calculatePrestationsPartenaires } from './finance'
 
 export const normDossier = (d) => ({
   ...d,
@@ -198,7 +198,7 @@ export function computeCABreakdown(dossiers, annee) {
 
 // « Ce qu'on facture au client » (HT) — SEULEMENT ce qu'illiCO facture EN PROPRE :
 // frais de consultation + honoraires (courtage + AMO) + prestations partenaires
-// FACTURÉES (prix HT plein, pas la marge ; offert = 0). Les commissions viennent des
+// FACTURÉES (prix HT plein, pas la marge ; offert = jamais). Les commissions viennent des
 // artisans (pas du client) et les devis vont aux artisans → exclus.
 //
 // Base = FACTURÉ (tous dossiers signés de l'année, par date de signature du contrat),
@@ -209,23 +209,32 @@ export function computeCABreakdown(dossiers, annee) {
 // Frais 'offerts' = non facturés (0). courtage.ht / soldeAmo.ht reflètent déjà la
 // déduction des frais 'à rembourser' → la somme frais + honoraires ne double-compte
 // pas (rembourse : fraisHT + (htBrut − fraisHT) = htBrut).
+//
+// EXCEPTION prestations partenaires : rangées à LEUR date_facture (la DP est lancée
+// pendant les études, souvent avant le contrat), donc traitées AVANT le filtre sur
+// date_signature_contrat. Facturée sans date_facture → non comptée.
 export function computeFactureClient(dossiers, annee) {
   const r2 = (n) => Math.round(((n || 0) + Number.EPSILON) * 100) / 100
   const b = { frais: 0, honoraires: 0, prestations: 0 }
   const parMois = {}
   for (const d of dossiers) {
+    for (const l of calculatePrestationsPartenaires(d).lignes) {
+      if (!l.dateFacture) continue
+      const df = new Date(l.dateFacture)
+      if (df.getFullYear() !== annee) continue
+      b.prestations += l.prixHT
+      parMois[df.getMonth() + 1] = (parMois[df.getMonth() + 1] || 0) + l.prixHT
+    }
     const ds = d.date_signature_contrat
     if (!ds || new Date(ds).getFullYear() !== annee) continue
     const nd = normDossier(d)
     const fin = calculateDossierFinance(nd)
     const fraisHT = nd.frais_statut === 'offerts' ? 0 : (fin.frais.fraisHT || 0)
     const honoHT = (fin.honoraires.courtage.ht || 0) + (fin.honoraires.soldeAmo.ht || 0)
-    const prestHT = fin.prestations.prixHT
     b.frais += fraisHT
     b.honoraires += honoHT
-    b.prestations += prestHT
     const m = new Date(ds).getMonth() + 1
-    parMois[m] = (parMois[m] || 0) + fraisHT + honoHT + prestHT
+    parMois[m] = (parMois[m] || 0) + fraisHT + honoHT
   }
   return {
     frais: r2(b.frais), honoraires: r2(b.honoraires), prestations: r2(b.prestations),

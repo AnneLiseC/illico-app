@@ -155,10 +155,37 @@ describe('ca-reel — prestations partenaires', () => {
     expect(computeRoyalties([dos([regle, offSoc, offAg])], 2026).total).toBe(0)
   })
 
-  it('facturé au client : prix HT plein (416,67) des seules prestations facturées', () => {
-    const f = computeFactureClient([dos([nonRegle, offSoc, offAg])], 2026)
-    expect(f.prestations).toBe(416.67)
-    expect(f.total).toBe(416.67)
-    expect(f.parMois[3]).toBe(416.67)
+})
+
+describe('computeFactureClient — prestations à leur date_facture', () => {
+  const p = (o) => ({ ...facture, ...o })
+  const dossierFC = (o) => ({
+    id: 'fc', typologie: 'courtage', part_agente: 0.6, frais_consultation: 600, frais_statut: 'regle',
+    devis_artisans: [], suivi_financier: [], ...o,
+  })
+
+  it('dossier SANS contrat signé : prestation comptée à sa date_facture, frais non comptés (inchangé)', () => {
+    const f = computeFactureClient([dossierFC({ date_signature_contrat: null,
+      prestations_partenaires: [p({ date_facture: '2026-04-15' })] })], 2026)
+    expect(f).toEqual({ frais: 0, honoraires: 0, prestations: 416.67, total: 416.67, parMois: { 4: 416.67 } })
+  })
+
+  it('contrat signé en N-1, date_facture en N : prestation en N, frais restent en N-1', () => {
+    const d = dossierFC({ date_signature_contrat: '2025-12-10', prestations_partenaires: [p({ date_facture: '2026-02-03' })] })
+    const n  = computeFactureClient([d], 2026)
+    const n1 = computeFactureClient([d], 2025)
+    expect(n).toEqual({ frais: 0, honoraires: 0, prestations: 416.67, total: 416.67, parMois: { 2: 416.67 } })
+    expect(n1.prestations).toBe(0)
+    expect(n1.frais).toBe(500)          // 600 TTC ÷ 1,2 — rangés à la signature, comme avant
+    expect(n1.parMois).toEqual({ 12: 500 })
+  })
+
+  it('offerte : jamais comptée ; facturée sans date_facture : non comptée', () => {
+    const f = computeFactureClient([dossierFC({ date_signature_contrat: '2026-03-01', prestations_partenaires: [
+      p({ id: 'o', statut: 'offert', offert_par: 'societe', date_facture: '2026-03-05' }),   // impossible en base (CHECK), ignorée par le code
+      p({ id: 's' }),                                                                       // facturée sans date
+    ] })], 2026)
+    expect(f.prestations).toBe(0)
+    expect(f.total).toBe(500)           // les frais seuls
   })
 })
