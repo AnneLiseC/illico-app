@@ -169,6 +169,20 @@ describe('outils MCP (lecture seule)', async () => {
     expect(JSON.stringify(r)).not.toMatch(/royalties|"parts"|agente"|admin"|commission|apporteur|statut_ctp/)
   })
 
+  it('finances_du_dossier : prestations partenaires = finance.js, sans « qui offre » ni partage', async () => {
+    const PP = [
+      { id: 'p1', type: 'urbanisme', statut: 'facture', prix_client_ttc: 500, cout_partenaire: 300, date_reglement_client: '2026-11-10' },
+      { id: 'p2', type: 'urbanisme', statut: 'offert', offert_par: 'agente', prix_client_ttc: 500, cout_partenaire: 300 },
+    ]
+    const tables = { ...tablesAgente(), dossiers: [{ ...D1, prestations_partenaires: PP }, D_ARCHIVE] }
+    const r = await O.financesDuDossier(fauxSupabase(tables), { reference: '2026-AM-043' })
+    expect(r.synthese.prestations_partenaires).toEqual([
+      { type: 'urbanisme', statut: 'facture', prix_ht: 416.67, cout_partenaire: 300, marge_ht: 116.67, date_reglement_client: '2026-11-10', date_reglement_partenaire: null },
+      { type: 'urbanisme', statut: 'offert', prix_ht: 0, cout_partenaire: 300, marge_ht: 0, date_reglement_client: null, date_reglement_partenaire: null },
+    ])
+    expect(JSON.stringify(r)).not.toMatch(/royalties|"parts"|agente"|admin"|commission|apporteur|statut_ctp|offert_par/)
+  })
+
   it('rendez_vous : plage en heure de Paris, artisans conviés dédoublonnés, plage max 92 jours', async () => {
     const r = await O.rendezVous(fauxSupabase(tablesAgente()), {}, { maintenant: MAINTENANT })
     expect(r).toMatchObject({ du: '2026-10-26', au: '2026-11-25', nombre: 1 })

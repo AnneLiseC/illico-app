@@ -127,6 +127,21 @@ describe('équivalence tableau de bord ↔ statistiques', () => {
   })
 })
 
+describe('équivalence avec prestations partenaires (marge, offert société, offert agente)', () => {
+  const p = (o) => ({ type: 'urbanisme', statut: 'facture', prix_client_ttc: 500, cout_partenaire: 300, ...o })
+  const d = dossier({
+    id: 'pp', part_agente: 0.6,
+    prestations_partenaires: [
+      p({ id: 'p1', date_reglement_client: '2026-05-12' }),
+      p({ id: 'p2', statut: 'offert', offert_par: 'societe', date_reglement_partenaire: '2026-06-01' }),
+      p({ id: 'p3', statut: 'offert', offert_par: 'agente', date_reglement_partenaire: '2026-06-02' }),
+    ],
+  })
+  it('même total sur les deux chemins', () => {
+    expect(totalMensuel([d])).toBeCloseTo(computeCABreakdown([d], ANNEE).total, 2)
+  })
+})
+
 describe('le critère « frais encaissés » est bien celui que les deux chemins utilisent', () => {
   it("un dossier 'rembourse' apporte des frais aux DEUX chemins, pas à un seul", () => {
     const d = CAS['frais REMBOURSÉS (le cas des 1 050 €)']

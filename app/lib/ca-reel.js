@@ -7,6 +7,10 @@
 //   • courtage    → suivi honoraires_courtage.statut_client === 'regle'
 //   • solde AMO   → tranches encaissées, sinon solde_amo.statut_client === 'regle'
 //   • commissions → suivi acompte_artisan.statut_illico === 'recu'
+//   • prestations partenaires (table prestations_partenaires, finance.js) :
+//       marge du facturé → à la date de règlement client ;
+//       charge « offert société » → déduite à la date de règlement au partenaire ;
+//       charge « offert agente » → JAMAIS dans le CA (payée par l'agente en direct).
 //
 // « CA généré » = produits nets encaissés (frais + commissions + honoraires)
 // − coût apporteur client remboursé, EXACTEMENT comme le KPI « CA généré » de
@@ -97,6 +101,12 @@ export function computeCAMensuel(dossiers, annee, mode = 'agence') {
       const ligne = ligneApporteur(apporteurLines, sf, d)
       if (ligne?.totalHT) monthly[dt.getMonth() + 1] = (monthly[dt.getMonth() + 1] || 0) - ligne.totalHT
     }
+    // Prestations partenaires : marge encaissée (partagée) ; charge « offert société » en
+    // entier côté société (agente 0). Charge « offert agente » : hors CA.
+    for (const l of fin.prestations.lignes) {
+      if (l.dateEncaissement) add(l.dateEncaissement, l.marge, l.parts.agente)
+      if (l.chargeSociete && l.dateReglementPartenaire) add(l.dateReglementPartenaire, -l.chargeSociete, 0)
+    }
   }
   return monthly
 }
@@ -140,10 +150,12 @@ export function computeRoyalties(dossiers, annee) {
 }
 
 // Ventilation du CA réel de l'année par poste (net encaissé) + coût apporteur.
-// Mêmes critères que computeCAMensuel. total = frais + commissions + honoraires − apporteur.
+// Mêmes critères que computeCAMensuel.
+// total = frais + commissions + honoraires + prestations − apporteur
+// (prestations = marges encaissées − charges « offert société » réglées).
 export function computeCABreakdown(dossiers, annee) {
   const r2 = (n) => Math.round(((n || 0) + Number.EPSILON) * 100) / 100
-  const b = { frais: 0, commissions: 0, honoraires: 0, apporteur: 0 }
+  const b = { frais: 0, commissions: 0, honoraires: 0, prestations: 0, apporteur: 0 }
   const inYear = (dateStr) => !!dateStr && new Date(dateStr).getFullYear() === annee
   for (const d of dossiers) {
     const nd = normDossier(d)
@@ -172,12 +184,21 @@ export function computeCABreakdown(dossiers, annee) {
       const ligne = ligneApporteur(apporteurLines, sf, d)
       if (ligne?.totalHT) b.apporteur += ligne.totalHT
     }
+    for (const l of fin.prestations.lignes) {
+      if (l.dateEncaissement && inYear(l.dateEncaissement)) b.prestations += l.marge
+      if (l.chargeSociete && inYear(l.dateReglementPartenaire)) b.prestations -= l.chargeSociete
+    }
   }
-  return { frais: r2(b.frais), commissions: r2(b.commissions), honoraires: r2(b.honoraires), apporteur: r2(b.apporteur), total: r2(b.frais + b.commissions + b.honoraires - b.apporteur) }
+  return {
+    frais: r2(b.frais), commissions: r2(b.commissions), honoraires: r2(b.honoraires),
+    prestations: r2(b.prestations), apporteur: r2(b.apporteur),
+    total: r2(b.frais + b.commissions + b.honoraires + b.prestations - b.apporteur),
+  }
 }
 
 // « Ce qu'on facture au client » (HT) — SEULEMENT ce qu'illiCO facture EN PROPRE :
-// frais de consultation + honoraires (courtage + AMO). Les commissions viennent des
+// frais de consultation + honoraires (courtage + AMO) + prestations partenaires
+// FACTURÉES (prix HT plein, pas la marge ; offert = 0). Les commissions viennent des
 // artisans (pas du client) et les devis vont aux artisans → exclus.
 //
 // Base = FACTURÉ (tous dossiers signés de l'année, par date de signature du contrat),
@@ -190,7 +211,7 @@ export function computeCABreakdown(dossiers, annee) {
 // pas (rembourse : fraisHT + (htBrut − fraisHT) = htBrut).
 export function computeFactureClient(dossiers, annee) {
   const r2 = (n) => Math.round(((n || 0) + Number.EPSILON) * 100) / 100
-  const b = { frais: 0, honoraires: 0 }
+  const b = { frais: 0, honoraires: 0, prestations: 0 }
   const parMois = {}
   for (const d of dossiers) {
     const ds = d.date_signature_contrat
@@ -199,10 +220,15 @@ export function computeFactureClient(dossiers, annee) {
     const fin = calculateDossierFinance(nd)
     const fraisHT = nd.frais_statut === 'offerts' ? 0 : (fin.frais.fraisHT || 0)
     const honoHT = (fin.honoraires.courtage.ht || 0) + (fin.honoraires.soldeAmo.ht || 0)
+    const prestHT = fin.prestations.prixHT
     b.frais += fraisHT
     b.honoraires += honoHT
+    b.prestations += prestHT
     const m = new Date(ds).getMonth() + 1
-    parMois[m] = (parMois[m] || 0) + fraisHT + honoHT
+    parMois[m] = (parMois[m] || 0) + fraisHT + honoHT + prestHT
   }
-  return { frais: r2(b.frais), honoraires: r2(b.honoraires), total: r2(b.frais + b.honoraires), parMois }
+  return {
+    frais: r2(b.frais), honoraires: r2(b.honoraires), prestations: r2(b.prestations),
+    total: r2(b.frais + b.honoraires + b.prestations), parMois,
+  }
 }

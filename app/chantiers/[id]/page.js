@@ -919,6 +919,7 @@ export default function FicheChantier({ params }) {
           rendez_vous(*, artisan:artisans!rendez_vous_artisan_id_fkey(id, entreprise)),
           interventions_artisans(*, artisan:artisans(id, entreprise, metier)),
           suivi_financier(*),
+          prestations_partenaires(*),
           chantier_fiches_techniques(*, fiche:fiches_techniques(id, nom, description))
         `)
           .eq('id', id)

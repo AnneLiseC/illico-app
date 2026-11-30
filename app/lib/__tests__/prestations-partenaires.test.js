@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { calculatePrestationsPartenaires, calculateDossierFinance } from '../finance.js'
+import { computeCAMensuel, computeCABreakdown, computeRoyalties, computeFactureClient } from '../ca-reel.js'
 
 const facture = { id: 'p1', type: 'urbanisme', statut: 'facture', prix_client_ttc: 500, cout_partenaire: 300 }
 const devis = [{ id: 'd1', statut: 'accepte', montant_ht: 10000, montant_ttc: 11000, commission_pourcentage: 0.15, apporteur_inclus: true }]
@@ -109,5 +110,55 @@ describe('calculateDossierFinance — isolation des prestations', () => {
     const off = calculateDossierFinance({ ...base, prestations_partenaires: [{ ...facture, statut: 'offert', offert_par: 'societe' }] })
     expect(off.gains.netsPrevi.agente).toBe(sans.gains.netsPrevi.agente)
     expect(off.gains.netsPrevi.admin).toBe(Math.round((sans.gains.netsPrevi.admin - 300) * 100) / 100)
+  })
+})
+
+// ── CA réel / facturé client (ca-reel.js) ───────────────────────────────────
+
+describe('ca-reel — prestations partenaires', () => {
+  // Dossier SANS autre produit (frais 0, aucun devis) : on isole la prestation.
+  const dos = (prestations) => ({
+    id: 'x', typologie: 'courtage', part_agente: 0.6, frais_consultation: 0, frais_statut: null,
+    date_signature_contrat: '2026-03-01', devis_artisans: [], suivi_financier: [],
+    prestations_partenaires: prestations,
+  })
+  const regle  = { ...facture, date_reglement_client: '2026-05-12' }
+  const nonRegle = { ...facture }
+  const offSoc = { ...facture, id: 'p2', statut: 'offert', offert_par: 'societe', date_reglement_partenaire: '2026-06-01' }
+  const offAg  = { ...facture, id: 'p3', statut: 'offert', offert_par: 'agente', date_reglement_partenaire: '2026-06-02' }
+
+  it('marge reconnue à la date de règlement client, rien tant que non réglée', () => {
+    expect(computeCAMensuel([dos([regle])], 2026)).toEqual({ 5: 116.67 })
+    expect(computeCAMensuel([dos([nonRegle])], 2026)).toEqual({})
+  })
+
+  it("mode société : marge − part agente (46,67) ; offert société : −300 en entier", () => {
+    const m = computeCAMensuel([dos([regle, offSoc])], 2026, 'societe')
+    expect(m[5]).toBeCloseTo(46.67, 2)
+    expect(m[6]).toBe(-300)
+  })
+
+  it("offert agente : n'apparaît dans AUCUN CA (ni agence, ni société, ni ventilation)", () => {
+    expect(computeCAMensuel([dos([offAg])], 2026)).toEqual({})
+    expect(computeCAMensuel([dos([offAg])], 2026, 'societe')).toEqual({})
+    expect(computeCABreakdown([dos([offAg])], 2026).total).toBe(0)
+  })
+
+  it('ventilation : poste prestations = marge − charge société, inclus dans le total', () => {
+    const b = computeCABreakdown([dos([regle, offSoc, offAg])], 2026)
+    expect(b.prestations).toBe(-183.33)
+    expect(b.total).toBe(-183.33)
+    expect(b.apporteur).toBe(0)
+  })
+
+  it('aucune royalty sur les prestations', () => {
+    expect(computeRoyalties([dos([regle, offSoc, offAg])], 2026).total).toBe(0)
+  })
+
+  it('facturé au client : prix HT plein (416,67) des seules prestations facturées', () => {
+    const f = computeFactureClient([dos([nonRegle, offSoc, offAg])], 2026)
+    expect(f.prestations).toBe(416.67)
+    expect(f.total).toBe(416.67)
+    expect(f.parMois[3]).toBe(416.67)
   })
 })
