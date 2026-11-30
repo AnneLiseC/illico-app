@@ -32,3 +32,17 @@ calcule son HT en centimes entiers.
 
 **À ne pas faire :** généraliser l'astuce `+ Number.EPSILON` de `round2` — insuffisante à ces
 magnitudes (EPSILON ≈ 2,2·10⁻¹⁶, l'erreur de représentation de 277,775 est bien plus grande).
+
+---
+
+## DT-2 — Prestation partenaire impossible sur un ESTIMO non basculé · repéré le 30/11/2026
+
+**Constat.** Le paramétrage du dossier urbanisme est dans l'onglet « Devis & artisans », qui
+est masqué sur un dossier ESTIMO avant bascule (`ONGLETS_ESTIMO`, `app/chantiers/[id]/page.js`).
+Décision du 30/11/2026 : on ne touche pas aux onglets ESTIMO ; la prestation se saisit APRÈS
+bascule, avec sa date de facture réelle (saisie manuelle, peut être antérieure).
+
+**Impact.** Un ESTIMO qui ne bascule jamais en chantier ne peut pas porter de prestation
+urbanisme (DP lancée pendant les études mais projet abandonné).
+
+**Correction prévue :** à traiter avec la refonte du module ESTIMO.
