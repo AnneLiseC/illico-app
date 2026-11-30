@@ -4,6 +4,7 @@
 export const TVA_FRAIS = 1.2      // frais de consultation = TVA 20%
 export const TVA_TRAVAUX = 1.1    // devis travaux = TVA 10% (fallback TTC si montant_ttc absent)
 export const TVA_HONORAIRES = 1.2 // honoraires courtage/AMO facturés au client = TVA 20%
+export const TVA_PRESTATION_PARTENAIRE = 1.2 // prestation partenaire refacturée au client (ex. urbanisme) = TVA 20%
 export const ROYALTIES_RATE = 0.05
 export const COURTAGE_STANDARD = 0.06
 export const AMO_STANDARD = 0.09
@@ -820,6 +821,51 @@ export function calculateApporteurFinance(dossier) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// PRESTATIONS PARTENAIRES (table prestations_partenaires — ex. dossier urbanisme)
+// ─────────────────────────────────────────────────────────────────────────────
+// Hors base honoraires, hors apporteur, SANS royalties (décision métier du 30/11/2026).
+//   • 'facture' : marge HT = prix_client_ttc ÷ 1,2 − cout_partenaire (coût SANS TVA),
+//     partagée au part_agente du dossier. Encaissée = date_reglement_client renseignée.
+//   • 'offert'  : aucune marge ; cout_partenaire = charge 100 % de l'offreur.
+//     offert_par 'societe' → charge CTP ; 'agente' → charge de l'agente, tenue À PART :
+//     elle paie le partenaire directement, donc jamais dans le F1, le F2 ni le CA.
+//     Réglée = date_reglement_partenaire renseignée.
+export function calculatePrestationsPartenaires(dossier) {
+  const partAgente = getPartAgente(dossier)
+  const rows = Array.isArray(dossier?.prestations_partenaires) ? dossier.prestations_partenaires : []
+  const lignes = rows.map(p => {
+    const offert = p?.statut === 'offert'
+    const cout   = round2(toNumber(p?.cout_partenaire))
+    // HT calculé en CENTIMES ENTIERS : 333,33 ÷ 1,2 = 277,775 vaut 277,77499… en flottant,
+    // round2 donnerait 277,77 au lieu de 277,78. Marge sur le prixHT ARRONDI (affiché).
+    const prixHT = offert ? 0
+      : Math.round(Math.round(toNumber(p?.prix_client_ttc) * 100) * 100 / Math.round(TVA_PRESTATION_PARTENAIRE * 100)) / 100
+    const marge  = offert ? 0 : round2(prixHT - cout)
+    const parts  = split(marge, partAgente)
+    return {
+      id: p?.id || null,
+      type: p?.type || null,
+      statut: offert ? 'offert' : 'facture',
+      prixHT, cout, marge,
+      parts: { agente: parts.agente, admin: parts.admin },
+      chargeAgente:  offert && p?.offert_par === 'agente'  ? cout : 0,
+      chargeSociete: offert && p?.offert_par === 'societe' ? cout : 0,
+      dateEncaissement: !offert && isTruthyDate(p?.date_reglement_client) ? p.date_reglement_client : null,
+      dateReglementPartenaire: isTruthyDate(p?.date_reglement_partenaire) ? p.date_reglement_partenaire : null,
+    }
+  })
+  const somme = (f) => round2(lignes.reduce((s, l) => s + f(l), 0))
+  return {
+    lignes,
+    prixHT: somme(l => l.prixHT),
+    marge: somme(l => l.marge),
+    parts: { agente: somme(l => l.parts.agente), admin: somme(l => l.parts.admin) },
+    chargeAgente: somme(l => l.chargeAgente),
+    chargeSociete: somme(l => l.chargeSociete),
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // CALCUL COMPLET D'UN DOSSIER
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -831,6 +877,7 @@ export function calculateDossierFinance(dossier) {
   const honoraires      = calculateHonorairesFinance(dossier)
   const honorairesPrevi = calculateHonorairesPrevi(dossier)
   const apporteur       = calculateApporteurFinance(dossier)
+  const prestations     = calculatePrestationsPartenaires(dossier)
 
   const royaltiesCommissions = round2(commissions.royaltiesType2)
   const royaltiesFrais       = round2(frais.royalties)
@@ -841,9 +888,11 @@ export function calculateDossierFinance(dossier) {
     agente: round2(frais.parts.agente + commissions.parts.agente + honorairesPrevi.parts.agente),
     admin:  round2(frais.parts.admin  + commissions.parts.admin  + honorairesPrevi.parts.admin),
   }
+  // Prestations partenaires : marge partagée ; charge « offert société » côté admin.
+  // La charge « offert agente » n'entre PAS ici (champ séparé : prestations.chargeAgente).
   const gainsNetsPrevi = {
-    agente: round2(gainsBrutsPrevi.agente - apporteur.parts.agente),
-    admin:  round2(gainsBrutsPrevi.admin  - apporteur.parts.admin),
+    agente: round2(gainsBrutsPrevi.agente - apporteur.parts.agente + prestations.parts.agente),
+    admin:  round2(gainsBrutsPrevi.admin  - apporteur.parts.admin  + prestations.parts.admin - prestations.chargeSociete),
   }
 
   return {
@@ -855,6 +904,7 @@ export function calculateDossierFinance(dossier) {
     honoraires,
     honorairesPrevi,
     apporteur,
+    prestations,
     royalties: {
       total: royaltiesTotal,
     },

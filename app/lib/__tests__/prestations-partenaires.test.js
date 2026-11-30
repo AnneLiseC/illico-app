@@ -1,0 +1,113 @@
+// app/lib/__tests__/prestations-partenaires.test.js
+// Prestations partenaires (ex. dossier urbanisme Esquiss) — règles du 30/11/2026 :
+//   facturé : marge HT = prix TTC ÷ 1,2 − coût (sans TVA), partagée au part_agente ;
+//   offert  : charge 100 % de l'offreur ; 'agente' tenue à part (hors gains partagés) ;
+//   jamais dans la base honoraires, l'apporteur ni les royalties.
+
+import { describe, it, expect } from 'vitest'
+import { calculatePrestationsPartenaires, calculateDossierFinance } from '../finance.js'
+
+const facture = { id: 'p1', type: 'urbanisme', statut: 'facture', prix_client_ttc: 500, cout_partenaire: 300 }
+const devis = [{ id: 'd1', statut: 'accepte', montant_ht: 10000, montant_ttc: 11000, commission_pourcentage: 0.15, apporteur_inclus: true }]
+const base = {
+  typologie: 'courtage', part_agente: 0.6, taux_courtage: 0.06,
+  devis_artisans: devis, apporteur_actif: true, client: { apporteur_pourcentage: 3, apporteur_base: 'total_chantier' },
+}
+
+describe('calculatePrestationsPartenaires', () => {
+  it('facturé 500 TTC / 300 : marge 116,67 partagée 60/40', () => {
+    const r = calculatePrestationsPartenaires({ part_agente: 0.6, prestations_partenaires: [facture] })
+    expect(r.prixHT).toBe(416.67)
+    expect(r.marge).toBe(116.67)
+    expect(r.parts).toEqual({ agente: 70, admin: 46.67 })
+    expect(r.chargeAgente).toBe(0)
+    expect(r.chargeSociete).toBe(0)
+  })
+
+  it('montants modifiés : 600 TTC / 350 → marge 150', () => {
+    const r = calculatePrestationsPartenaires({ part_agente: 0.5, prestations_partenaires: [{ ...facture, prix_client_ttc: 600, cout_partenaire: 350 }] })
+    expect(r.marge).toBe(150)
+    expect(r.parts).toEqual({ agente: 75, admin: 75 })
+  })
+
+  it("offert par l'agente : aucune marge, charge agente 300", () => {
+    const r = calculatePrestationsPartenaires({ part_agente: 0.6, prestations_partenaires: [{ ...facture, statut: 'offert', offert_par: 'agente' }] })
+    expect(r.marge).toBe(0)
+    expect(r.prixHT).toBe(0)
+    expect(r.parts).toEqual({ agente: 0, admin: 0 })
+    expect(r.chargeAgente).toBe(300)
+    expect(r.chargeSociete).toBe(0)
+  })
+
+  it('offert par la société : charge société 300, agente non impactée', () => {
+    const r = calculatePrestationsPartenaires({ part_agente: 0.6, prestations_partenaires: [{ ...facture, statut: 'offert', offert_par: 'societe' }] })
+    expect(r.chargeSociete).toBe(300)
+    expect(r.chargeAgente).toBe(0)
+  })
+
+  it("date d'encaissement : seulement si facturé et réglé par le client", () => {
+    const r = calculatePrestationsPartenaires({ prestations_partenaires: [
+      { ...facture, date_reglement_client: '2026-12-05' },
+      { ...facture, id: 'p2' },
+    ] })
+    expect(r.lignes.map(l => l.dateEncaissement)).toEqual(['2026-12-05', null])
+  })
+
+  it.each([
+    ['dossier vide', {}],
+    ['prestations undefined', { prestations_partenaires: undefined }],
+    ['prestations null', { prestations_partenaires: null }],
+    ['dossier null', null],
+  ])('aucune prestation (%s) → totaux à 0', (_, dossier) => {
+    expect(calculatePrestationsPartenaires(dossier)).toEqual({
+      lignes: [], prixHT: 0, marge: 0, parts: { agente: 0, admin: 0 }, chargeAgente: 0, chargeSociete: 0,
+    })
+  })
+
+  it('part admin = marge − part agente : somme exacte au centime (taux non rond, plusieurs lignes)', () => {
+    const r = calculatePrestationsPartenaires({ part_agente: 0.333, prestations_partenaires: [
+      { ...facture, id: 'a' },
+      { ...facture, id: 'b', prix_client_ttc: 517, cout_partenaire: 299.99 },
+      { ...facture, id: 'c', prix_client_ttc: 333.33, cout_partenaire: 101.01 },
+    ] })
+    const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100
+    for (const l of r.lignes) {
+      expect(l.marge).toBe(round2(l.prixHT - l.cout))
+      expect(Math.round((l.parts.agente + l.parts.admin) * 100)).toBe(Math.round(l.marge * 100))
+    }
+    expect(r.lignes.map(l => l.prixHT)).toEqual([416.67, 430.83, 277.78])
+    expect(r.lignes.map(l => l.marge)).toEqual([116.67, 130.84, 176.77])
+    expect(r.marge).toBe(424.28)
+    expect(Math.round((r.parts.agente + r.parts.admin) * 100)).toBe(Math.round(r.marge * 100))
+  })
+})
+
+describe('calculateDossierFinance — isolation des prestations', () => {
+  const sans = calculateDossierFinance(base)
+  const avec = calculateDossierFinance({ ...base, prestations_partenaires: [facture] })
+
+  it('honoraires, apporteur, commissions et royalties INCHANGÉS', () => {
+    expect(avec.honoraires).toEqual(sans.honoraires)
+    expect(avec.honorairesPrevi).toEqual(sans.honorairesPrevi)
+    expect(avec.apporteur).toEqual(sans.apporteur)
+    expect(avec.commissions).toEqual(sans.commissions)
+    expect(avec.royalties).toEqual(sans.royalties)
+  })
+
+  it('gains prévisionnels : + parts de la marge', () => {
+    expect(avec.gains.netsPrevi.agente).toBe(Math.round((sans.gains.netsPrevi.agente + 70) * 100) / 100)
+    expect(avec.gains.netsPrevi.admin).toBe(Math.round((sans.gains.netsPrevi.admin + 46.67) * 100) / 100)
+  })
+
+  it("offert agente : gains prévi inchangés (charge tenue à part)", () => {
+    const off = calculateDossierFinance({ ...base, prestations_partenaires: [{ ...facture, statut: 'offert', offert_par: 'agente' }] })
+    expect(off.gains.netsPrevi).toEqual(sans.gains.netsPrevi)
+    expect(off.prestations.chargeAgente).toBe(300)
+  })
+
+  it('offert société : −300 côté admin seulement', () => {
+    const off = calculateDossierFinance({ ...base, prestations_partenaires: [{ ...facture, statut: 'offert', offert_par: 'societe' }] })
+    expect(off.gains.netsPrevi.agente).toBe(sans.gains.netsPrevi.agente)
+    expect(off.gains.netsPrevi.admin).toBe(Math.round((sans.gains.netsPrevi.admin - 300) * 100) / 100)
+  })
+})
