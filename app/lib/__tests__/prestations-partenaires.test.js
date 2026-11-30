@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { calculatePrestationsPartenaires, calculateDossierFinance } from '../finance.js'
+import { computeCAMensuel, computeCABreakdown, computeRoyalties, computeFactureClient } from '../ca-reel.js'
 
 const facture = { id: 'p1', type: 'urbanisme', statut: 'facture', prix_client_ttc: 500, cout_partenaire: 300 }
 const devis = [{ id: 'd1', statut: 'accepte', montant_ht: 10000, montant_ttc: 11000, commission_pourcentage: 0.15, apporteur_inclus: true }]
@@ -109,5 +110,82 @@ describe('calculateDossierFinance — isolation des prestations', () => {
     const off = calculateDossierFinance({ ...base, prestations_partenaires: [{ ...facture, statut: 'offert', offert_par: 'societe' }] })
     expect(off.gains.netsPrevi.agente).toBe(sans.gains.netsPrevi.agente)
     expect(off.gains.netsPrevi.admin).toBe(Math.round((sans.gains.netsPrevi.admin - 300) * 100) / 100)
+  })
+})
+
+// ── CA réel / facturé client (ca-reel.js) ───────────────────────────────────
+
+describe('ca-reel — prestations partenaires', () => {
+  // Dossier SANS autre produit (frais 0, aucun devis) : on isole la prestation.
+  const dos = (prestations) => ({
+    id: 'x', typologie: 'courtage', part_agente: 0.6, frais_consultation: 0, frais_statut: null,
+    date_signature_contrat: '2026-03-01', devis_artisans: [], suivi_financier: [],
+    prestations_partenaires: prestations,
+  })
+  const regle  = { ...facture, date_reglement_client: '2026-05-12' }
+  const nonRegle = { ...facture }
+  const offSoc = { ...facture, id: 'p2', statut: 'offert', offert_par: 'societe', date_reglement_partenaire: '2026-06-01' }
+  const offAg  = { ...facture, id: 'p3', statut: 'offert', offert_par: 'agente', date_reglement_partenaire: '2026-06-02' }
+
+  it('marge reconnue à la date de règlement client, rien tant que non réglée', () => {
+    expect(computeCAMensuel([dos([regle])], 2026)).toEqual({ 5: 116.67 })
+    expect(computeCAMensuel([dos([nonRegle])], 2026)).toEqual({})
+  })
+
+  it("mode société : marge − part agente (46,67) ; offert société : −300 en entier", () => {
+    const m = computeCAMensuel([dos([regle, offSoc])], 2026, 'societe')
+    expect(m[5]).toBeCloseTo(46.67, 2)
+    expect(m[6]).toBe(-300)
+  })
+
+  it("offert agente : n'apparaît dans AUCUN CA (ni agence, ni société, ni ventilation)", () => {
+    expect(computeCAMensuel([dos([offAg])], 2026)).toEqual({})
+    expect(computeCAMensuel([dos([offAg])], 2026, 'societe')).toEqual({})
+    expect(computeCABreakdown([dos([offAg])], 2026).total).toBe(0)
+  })
+
+  it('ventilation : poste prestations = marge − charge société, inclus dans le total', () => {
+    const b = computeCABreakdown([dos([regle, offSoc, offAg])], 2026)
+    expect(b.prestations).toBe(-183.33)
+    expect(b.total).toBe(-183.33)
+    expect(b.apporteur).toBe(0)
+  })
+
+  it('aucune royalty sur les prestations', () => {
+    expect(computeRoyalties([dos([regle, offSoc, offAg])], 2026).total).toBe(0)
+  })
+
+})
+
+describe('computeFactureClient — prestations à leur date_facture', () => {
+  const p = (o) => ({ ...facture, ...o })
+  const dossierFC = (o) => ({
+    id: 'fc', typologie: 'courtage', part_agente: 0.6, frais_consultation: 600, frais_statut: 'regle',
+    devis_artisans: [], suivi_financier: [], ...o,
+  })
+
+  it('dossier SANS contrat signé : prestation comptée à sa date_facture, frais non comptés (inchangé)', () => {
+    const f = computeFactureClient([dossierFC({ date_signature_contrat: null,
+      prestations_partenaires: [p({ date_facture: '2026-04-15' })] })], 2026)
+    expect(f).toEqual({ frais: 0, honoraires: 0, prestations: 416.67, total: 416.67, parMois: { 4: 416.67 } })
+  })
+
+  it('contrat signé en N-1, date_facture en N : prestation en N, frais restent en N-1', () => {
+    const d = dossierFC({ date_signature_contrat: '2025-12-10', prestations_partenaires: [p({ date_facture: '2026-02-03' })] })
+    const n  = computeFactureClient([d], 2026)
+    const n1 = computeFactureClient([d], 2025)
+    expect(n).toEqual({ frais: 0, honoraires: 0, prestations: 416.67, total: 416.67, parMois: { 2: 416.67 } })
+    expect(n1.prestations).toBe(0)
+    expect(n1.frais).toBe(500)          // 600 TTC ÷ 1,2 — rangés à la signature, comme avant
+    expect(n1.parMois).toEqual({ 12: 500 })
+  })
+
+  it('offerte : jamais comptée ; facturée sans date_facture : non comptée', () => {
+    const f = computeFactureClient([dossierFC({ date_signature_contrat: '2026-03-01', prestations_partenaires: [
+      p({ id: 'o', statut: 'offert', offert_par: 'societe', date_facture: '2026-03-05' }),   // impossible en base (CHECK), ignorée par le code
+      p({ id: 's' }),                                                                       // facturée sans date
+    ] })], 2026)
+    expect(f.prestations).toBe(0)
+    expect(f.total).toBe(500)           // les frais seuls
   })
 })

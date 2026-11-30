@@ -149,7 +149,8 @@ export default function Statistiques() {
           referente:profiles!dossiers_referente_id_fkey(id, prenom, nom, role, frais_part_agente_defaut),
           client:clients(prenom, nom, apporteur_pourcentage, apporteur_base),
           devis_artisans(id, montant_ht, montant_ttc, commission_pourcentage, statut, date_reception, date_signature, hors_honoraires, apporteur_inclus, artisan:artisans(id, entreprise, metier, partenaire)),
-          suivi_financier(*)
+          suivi_financier(*),
+          prestations_partenaires(*)
         `).order('created_at', { ascending: false }),
         supabase.from('objectifs_ca').select('*'),
         supabase.from('redevances').select('*'),
@@ -369,7 +370,7 @@ export default function Statistiques() {
         <StatKpi label={modeEff === 'societe' ? `Mon CA ${annee}` : `CA généré ${annee}`} value={fmtEur(caTotal)} tone="brand"
           sub={evolCA != null ? `${evolCA >= 0 ? '▲' : '▼'} ${Math.abs(evolCA)}% vs ${annee - 1} (${fmtEur(caTotalN1)})` : `vs ${annee - 1} : n/a`} />
         <StatKpi label={`Facturé aux clients · HT ${annee}`} value={fmtEur(factureClient.total)} tone="brand"
-          sub={`Frais ${fmtEur(factureClient.frais)} · Honoraires ${fmtEur(factureClient.honoraires)}${evolFacture != null ? ` · ${evolFacture >= 0 ? '▲' : '▼'} ${Math.abs(evolFacture)}% vs ${annee - 1}` : ''}`} />
+          sub={`Frais ${fmtEur(factureClient.frais)} · Honoraires ${fmtEur(factureClient.honoraires)} · Prestations ${fmtEur(factureClient.prestations)}${evolFacture != null ? ` · ${evolFacture >= 0 ? '▲' : '▼'} ${Math.abs(evolFacture)}% vs ${annee - 1}` : ''}`} />
         {isAdmin ? (
           <StatKpi label="Royalties reversées au franchiseur" value={fmtEur(roy.total)} tone="brand"
             sub={`Frais ${fmtEur(roy.parPoste.frais)} · Comm. ${fmtEur(roy.parPoste.commissions)} · Hono. ${fmtEur(roy.parPoste.honoraires)}`} />
@@ -438,6 +439,7 @@ export default function Statistiques() {
             <LigneCompta label="Frais de consultation" value={compta.frais} />
             <LigneCompta label="Commissions" value={compta.commissions} />
             <LigneCompta label="Honoraires" value={compta.honoraires} />
+            <LigneCompta label="Prestations partenaires" value={compta.prestations} neg={compta.prestations < 0} />
             <LigneCompta label="Apporteur client remboursé" value={-compta.apporteur} neg />
             <div style={{ borderTop: '1px solid var(--ink-200)', marginTop: 6, paddingTop: 6 }}>
               <LigneCompta label={modeEff === 'societe' ? 'Mon CA (net)' : 'CA généré (net)'} value={compta.total} bold />

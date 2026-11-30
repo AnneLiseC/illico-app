@@ -825,7 +825,8 @@ export function calculateApporteurFinance(dossier) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Hors base honoraires, hors apporteur, SANS royalties (décision métier du 30/11/2026).
 //   • 'facture' : marge HT = prix_client_ttc ÷ 1,2 − cout_partenaire (coût SANS TVA),
-//     partagée au part_agente du dossier. Encaissée = date_reglement_client renseignée.
+//     partagée au part_agente du dossier. Facturée = date_facture (saisie, peut précéder
+//     la signature du contrat). Encaissée = date_reglement_client renseignée.
 //   • 'offert'  : aucune marge ; cout_partenaire = charge 100 % de l'offreur.
 //     offert_par 'societe' → charge CTP ; 'agente' → charge de l'agente, tenue À PART :
 //     elle paie le partenaire directement, donc jamais dans le F1, le F2 ni le CA.
@@ -850,6 +851,7 @@ export function calculatePrestationsPartenaires(dossier) {
       parts: { agente: parts.agente, admin: parts.admin },
       chargeAgente:  offert && p?.offert_par === 'agente'  ? cout : 0,
       chargeSociete: offert && p?.offert_par === 'societe' ? cout : 0,
+      dateFacture: !offert && isTruthyDate(p?.date_facture) ? p.date_facture : null,
       dateEncaissement: !offert && isTruthyDate(p?.date_reglement_client) ? p.date_reglement_client : null,
       dateReglementPartenaire: isTruthyDate(p?.date_reglement_partenaire) ? p.date_reglement_partenaire : null,
     }

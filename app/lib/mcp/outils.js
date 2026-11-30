@@ -212,7 +212,8 @@ export async function financesDuDossier(supabase, { reference, agence }) {
      referente:profiles!dossiers_referente_id_fkey(id, prenom, nom, role),
      client:clients!dossiers_client_id_fkey(*),
      devis_artisans!devis_artisans_dossier_id_fkey(*, artisan:artisans!devis_artisans_artisan_id_fkey(id, entreprise, metier, partenaire, paiement_direct)),
-     suivi_financier!suivi_financier_dossier_id_fkey(*)`,
+     suivi_financier!suivi_financier_dossier_id_fkey(*),
+     prestations_partenaires!prestations_partenaires_dossier_id_fkey(*)`,
     q => q.order('ordre', { referencedTable: 'devis_artisans' }).order('created_at', { referencedTable: 'devis_artisans' }))
 
   const devis = d.devis_artisans || []
@@ -242,6 +243,12 @@ export async function financesDuDossier(supabase, { reference, agence }) {
         solde_amo: { ht: p.soldeAmo.ht, ttc: p.soldeAmo.ttc },
       },
       frais_consultation: { ht: fin.frais.fraisHT, ttc: d.frais_consultation, statut: d.frais_statut },
+      // Hors base honoraires, hors apporteur, sans royalties. Ni partage ni « qui offre »
+      // (même règle que le reste de l'outil : aucune part agente/admin exposée).
+      prestations_partenaires: fin.prestations.lignes.map(l => ({
+        type: l.type, statut: l.statut, prix_ht: l.prixHT, cout_partenaire: l.cout, marge_ht: l.marge,
+        date_facture: l.dateFacture, date_reglement_client: l.dateEncaissement, date_reglement_partenaire: l.dateReglementPartenaire,
+      })),
     },
     echeances: suivi
       .filter(s => s.type_echeance !== 'apporteur_agente')

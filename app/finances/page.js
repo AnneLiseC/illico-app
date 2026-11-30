@@ -787,7 +787,8 @@ export default function Finances() {
         client:clients(civilite, prenom, nom, apporteur_pourcentage, apporteur_base),
         devis_artisans(*, artisan:artisans(id, entreprise, partenaire, paiement_direct)),
         rendez_vous(type_rdv, date_heure),
-        suivi_financier(*)
+        suivi_financier(*),
+        prestations_partenaires(*)
       `).order('created_at', { ascending: false }),
       supabase.from('redevances').select('*').order('annee', { ascending: false }).order('mois', { ascending: false }),
       supabase.from('factures_agente').select('*, paiements:factures_agente_paiements(id, montant, date_paiement)').order('annee', { ascending: false }).order('mois', { ascending: false }),

@@ -171,7 +171,8 @@ export default function Dashboard() {
           client:clients(prenom, nom, apporteur_pourcentage, apporteur_base),
           devis_artisans(id, montant_ht, montant_ttc, commission_pourcentage, statut, date_signature, hors_honoraires, apporteur_inclus, artisan:artisans(id, entreprise)),
           rendez_vous(type_rdv, date_heure),
-          suivi_financier(*)
+          suivi_financier(*),
+          prestations_partenaires(*)
         `).eq('referente_id', profile.id).order('created_at', { ascending: false }),
         supabase.from('objectifs_ca').select('*').eq('annee', annee).eq('agente_id', profile.id),
         supabase.from('rendez_vous').select(`
