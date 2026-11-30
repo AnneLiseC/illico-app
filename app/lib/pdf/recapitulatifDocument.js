@@ -26,7 +26,7 @@ import { formatNomClient } from '../clients.js'
 // jointe de la demande d'acompte, qui construit le même document depuis le cron.
 // Même défaut que `getLogoBase64` : un symbole resté derrière lors du déplacement du
 // code depuis api/pdf/route.js vers lib/pdf/.
-import { TVA_FRAIS } from '../finance.js'
+import { TVA_FRAIS, calculatePrestationsPartenaires } from '../finance.js'
 import RecapHonoraires from './RecapHonoraires.js'
 import './fonts.js'
 
@@ -126,7 +126,13 @@ export function RecapitulatifPDF({ dossier, devis, suiviFinancier, factures, pre
   const dateAuj = new Date().toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })
 
   const totalFraisTable = fraisInTable ? fraisTTC : 0
-  const totalTTCAvecFrais = totalDevisTTCSignes + totalFraisTable
+  // Dossier urbanisme FACTURÉ : ligne « illiCO travaux » comme les frais (prix client
+  // uniquement — jamais coût partenaire ni marge). HT = finance.js (source unique).
+  const urbaTTC = (dossier.prestations_partenaires || [])
+    .filter(p => p?.type === 'urbanisme' && p.statut === 'facture')
+    .reduce((s, p) => s + toNumber(p.prix_client_ttc), 0)
+  const urbaHT  = urbaTTC > 0 ? calculatePrestationsPartenaires(dossier).prixHT : 0
+  const totalTTCAvecFrais = totalDevisTTCSignes + totalFraisTable + urbaTTC
 
   // Acomptes par artisan
   const acomptesArtisans = devisAcceptes.map(d => {
@@ -166,7 +172,7 @@ export function RecapitulatifPDF({ dossier, devis, suiviFinancier, factures, pre
         </View>
 
         {/* ── Tableau intervenants ── */}
-        {(devisAcceptes.length > 0 || fraisInTable || fraisOfferts) ? (
+        {(devisAcceptes.length > 0 || fraisInTable || fraisOfferts || urbaTTC > 0) ? (
           <View style={[styles.section, { marginBottom: 2 }]}>
             <Text style={styles.sectionTitle}>{preview ? 'Intervenants' : 'Intervenants (devis signés)'}</Text>
             <View style={styles.table}>
@@ -197,6 +203,15 @@ export function RecapitulatifPDF({ dossier, devis, suiviFinancier, factures, pre
                   <Text style={[styles.cellRightBold, { flex: 2, color: '#2563eb' }]}>Offert</Text>
                 </View>
               ) : null}
+              {urbaTTC > 0 ? (
+                <View style={styles.tableRow}>
+                  <Text style={[styles.cell, { width: 18, color: GRIS_TEXTE }]}>0</Text>
+                  <Text style={[styles.cell, { flex: 3 }]}>illiCO travaux</Text>
+                  <Text style={[styles.cell, { flex: 4 }]}>Dossier urbanisme</Text>
+                  <Text style={[styles.cellRight, { flex: 2 }]}>{fmt(urbaHT)}</Text>
+                  <Text style={[styles.cellRightBold, { flex: 2 }]}>{fmt(urbaTTC)}</Text>
+                </View>
+              ) : null}
               {devisAcceptes.map((d, idx) => {
                 const n = idx + 1
                 const rowStyle = n % 2 === 0 ? styles.tableRow : styles.tableRowAlt
@@ -214,7 +229,7 @@ export function RecapitulatifPDF({ dossier, devis, suiviFinancier, factures, pre
                 <Text style={[styles.cell, { width: 18 }]}> </Text>
                 <Text style={[styles.cell, { flex: 9, fontSize: 7.5 }]}>Total HT</Text>
                 <Text style={[styles.cellRight, { flex: 2, color: BLEU, fontSize: 7.5 }]}>
-                  {fmt(totalDevisHTSignes + (fraisInTable ? fraisTTC / TVA_FRAIS : 0))}
+                  {fmt(totalDevisHTSignes + (fraisInTable ? fraisTTC / TVA_FRAIS : 0) + urbaHT)}
                 </Text>
                 <Text style={{ flex: 2 }}> </Text>
               </View>

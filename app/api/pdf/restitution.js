@@ -6,7 +6,7 @@ import { renderToBuffer, Document, Page, Text, View, Image as PdfImage, StyleShe
 import '../../lib/pdf/fonts.js'
 import RecapHonoraires from '../../lib/pdf/RecapHonoraires.js'
 import { formatNomClient } from '../../lib/clients.js'
-import { TVA_FRAIS, calculateHonorairesFinance } from '../../lib/finance.js'
+import { TVA_FRAIS, calculateHonorairesFinance, calculatePrestationsPartenaires } from '../../lib/finance.js'
 import { PDFDocument, degrees, rgb, StandardFonts } from 'pdf-lib'
 import { SEP_PAGE_GARDE } from '../../lib/sep_page_garde.js'
 import { SEP_DESCRIPTIF }    from '../../lib/sep_descriptif.js'
@@ -119,6 +119,16 @@ function Ftr({ ref: r, agenceNom }) {
 // ── Construit la section "Suivi des paiements" pour les PDFs financiers ──
 // Option A anti-doublon : les factures_artisans sont la source de vérité comptable.
 // L'acompte suivi_financier n'est affiché QUE si aucune facture n'existe pour le devis.
+// Dossier urbanisme FACTURÉ, pour les tableaux « Récapitulatif financier » : ligne
+// « illiCO travaux » comme les frais. Prix client uniquement (HT via finance.js) — jamais
+// le coût partenaire ni la marge. { ht: 0, ttc: 0 } si aucune prestation facturée.
+function urbanismeFacture(dossier) {
+  const ttc = (dossier.prestations_partenaires || [])
+    .filter(p => p?.type === 'urbanisme' && p.statut === 'facture')
+    .reduce((s, p) => s + toNum(p.prix_client_ttc), 0)
+  return { ttc, ht: ttc > 0 ? calculatePrestationsPartenaires(dossier).prixHT : 0 }
+}
+
 export function buildSuiviPaiementsSection({ devisList, factures, suiviFinancier, dossier, anomalies = null }) {
   const fraisTTC = toNum(dossier.frais_consultation)
   const suiviFrais = (suiviFinancier || []).find(s => s.type_echeance === 'frais_consultation')
@@ -139,6 +149,30 @@ export function buildSuiviPaiementsSection({ devisList, factures, suiviFinancier
           React.createElement(Text, { style: [CS.paiementCol, { flex: 2.5, color: GRIS }] }, 'Frais de consultation'),
           React.createElement(Text, { style: [CS.paiementCol, { flex: 1, textAlign: 'right' }] }, datePaiement || '—'),
           React.createElement(Text, { style: [CS.paiementCol, { flex: 1, textAlign: 'right' }] }, fmt(fraisTTC)),
+          React.createElement(Text, { style: [CS.paiementCol, { flex: 1, textAlign: 'right', color: paye ? '#16a34a' : '#d97706', fontFamily: 'Roboto-Bold' }] },
+            paye ? 'Payé' : 'En attente'),
+        ),
+      )
+    )
+  }
+
+  // ── Bloc dossier urbanisme (prestation partenaire FACTURÉE uniquement) ──
+  // Document client : prix TTC et statut seulement — jamais le coût partenaire ni la marge.
+  // Offerte : rien ici (elle figure en déduction dans le récapitulatif des honoraires).
+  for (const p of (dossier.prestations_partenaires || []).filter(x => x?.type === 'urbanisme' && x.statut === 'facture')) {
+    const prix = toNum(p.prix_client_ttc)
+    const paye = !!p.date_reglement_client
+    const datePaiement = paye ? new Date(p.date_reglement_client).toLocaleDateString('fr-FR') : null
+    blocs.push(
+      React.createElement(View, { key: `urba-${p.id}`, style: CS.paiementBloc },
+        React.createElement(View, { style: CS.paiementHeader },
+          React.createElement(Text, { style: CS.paiementHeaderTitle }, 'illiCO travaux — Dossier urbanisme'),
+          React.createElement(Text, { style: CS.paiementHeaderMontant }, `${fmt(prix)} TTC`),
+        ),
+        React.createElement(View, { style: CS.paiementLigne },
+          React.createElement(Text, { style: [CS.paiementCol, { flex: 2.5, color: GRIS }] }, 'Dossier urbanisme'),
+          React.createElement(Text, { style: [CS.paiementCol, { flex: 1, textAlign: 'right' }] }, datePaiement || '—'),
+          React.createElement(Text, { style: [CS.paiementCol, { flex: 1, textAlign: 'right' }] }, fmt(prix)),
           React.createElement(Text, { style: [CS.paiementCol, { flex: 1, textAlign: 'right', color: paye ? '#16a34a' : '#d97706', fontFamily: 'Roboto-Bold' }] },
             paye ? 'Payé' : 'En attente'),
         ),
@@ -420,6 +454,7 @@ async function buildContentPDF({ dossier, devis, photos, interventions, factures
   const totalTTC = devisAcceptes.reduce((s, d) => s + toNum(d.montant_ttc), 0)
   const fraisTTC = toNum(dossier.frais_consultation)
   const fraisHT  = fraisTTC / TVA_FRAIS
+  const urba     = urbanismeFacture(dossier)
   const isAMO = dossier.typologie === 'amo'
   const photosMaquette = (photos || []).filter(p => p.categorie === 'maquette')
 
@@ -486,6 +521,13 @@ async function buildContentPDF({ dossier, devis, photos, interventions, factures
         React.createElement(Text, { style: [CS.tdR, { flex: 2 }] }, fmt(fraisHT)),
         React.createElement(Text, { style: [CS.tdRB, { flex: 2 }] }, fmt(fraisTTC)),
       ),
+      urba.ttc > 0 && React.createElement(View, { style: CS.tr },
+        React.createElement(Text, { style: [CS.td, { width: 18, color: GRIS }] }, '0'),
+        React.createElement(Text, { style: [CS.td, { flex: 3 }] }, 'illiCO travaux'),
+        React.createElement(Text, { style: [CS.td, { flex: 4 }] }, 'Dossier urbanisme'),
+        React.createElement(Text, { style: [CS.tdR, { flex: 2 }] }, fmt(urba.ht)),
+        React.createElement(Text, { style: [CS.tdRB, { flex: 2 }] }, fmt(urba.ttc)),
+      ),
       ...devisAcceptes.map(d => {
         const n = ++rowNum
         return React.createElement(View, { key: d.id, style: n % 2 === 0 ? CS.tr : CS.trAlt },
@@ -499,14 +541,14 @@ async function buildContentPDF({ dossier, devis, photos, interventions, factures
       React.createElement(View, { style: CS.trSub },
         React.createElement(Text, { style: [CS.tdB, { width: 18 }] }, ' '),
         React.createElement(Text, { style: [CS.tdB, { flex: 9 }] }, 'Total HT'),
-        React.createElement(Text, { style: [CS.tdRB, { flex: 2, color: BLEU }] }, fmt(totalHT + fraisHT)),
+        React.createElement(Text, { style: [CS.tdRB, { flex: 2, color: BLEU }] }, fmt(totalHT + fraisHT + urba.ht)),
         React.createElement(Text, { style: { flex: 2 } }, ''),
       ),
       React.createElement(View, { style: CS.trTotal },
         React.createElement(Text, { style: [CS.tdW, { width: 18 }] }, ' '),
         React.createElement(Text, { style: [CS.tdWB, { flex: 9 }] }, 'Total TTC'),
         React.createElement(Text, { style: { flex: 2 } }, ''),
-        React.createElement(Text, { style: [CS.tdRWB, { flex: 2 }] }, fmt(totalTTC + fraisTTC)),
+        React.createElement(Text, { style: [CS.tdRWB, { flex: 2 }] }, fmt(totalTTC + fraisTTC + urba.ttc)),
       ),
       // Acomptes artisans avec statut Payé / À régler
       acomptesArtisans.length > 0 && React.createElement(View, { style: { marginTop: 6 } },
@@ -740,6 +782,7 @@ async function buildR3ContentPDF({ dossier, devisR3, logo, resumeGenere }) {
   const totalTTC = devisR3.reduce((s, d) => s + toNum(d.montant_ttc), 0)
   const fraisTTC = toNum(dossier.frais_consultation)
   const fraisHT  = fraisTTC / TVA_FRAIS
+  const urba     = urbanismeFacture(dossier)
 
   let rowNum = 0
   const showFrais = fraisTTC > 0 && dossier.frais_statut !== 'offerts'
@@ -794,6 +837,14 @@ async function buildR3ContentPDF({ dossier, devisR3, logo, resumeGenere }) {
         React.createElement(Text, { style: [CS.tdR, { flex: 2 }] }, fmt(fraisHT)),
         React.createElement(Text, { style: [CS.tdRB, { flex: 2 }] }, fmt(fraisTTC)),
       ),
+      urba.ttc > 0 && React.createElement(View, { style: CS.tr },
+        React.createElement(Text, { style: [CS.td, { width: 18, color: GRIS }] }, '0'),
+        React.createElement(Text, { style: [CS.td, { flex: 3 }] }, 'illiCO travaux'),
+        React.createElement(Text, { style: [CS.td, { flex: 3 }] }, 'Dossier urbanisme'),
+        React.createElement(Text, { style: [CS.td, { flex: 1.3, textAlign: 'center', color: GRIS }] }, '—'),
+        React.createElement(Text, { style: [CS.tdR, { flex: 2 }] }, fmt(urba.ht)),
+        React.createElement(Text, { style: [CS.tdRB, { flex: 2 }] }, fmt(urba.ttc)),
+      ),
       ...devisR3.map(d => {
         const n = ++rowNum
         const estSigne = d.statut === 'accepte'
@@ -810,14 +861,14 @@ async function buildR3ContentPDF({ dossier, devisR3, logo, resumeGenere }) {
       React.createElement(View, { style: CS.trSub },
         React.createElement(Text, { style: [CS.tdB, { width: 18 }] }, ' '),
         React.createElement(Text, { style: [CS.tdB, { flex: 7.3 }] }, 'Total HT'),
-        React.createElement(Text, { style: [CS.tdRB, { flex: 2, color: BLEU }] }, fmt(totalHT + (showFrais ? fraisHT : 0))),
+        React.createElement(Text, { style: [CS.tdRB, { flex: 2, color: BLEU }] }, fmt(totalHT + (showFrais ? fraisHT : 0) + urba.ht)),
         React.createElement(Text, { style: { flex: 2 } }, ''),
       ),
       React.createElement(View, { style: CS.trTotal },
         React.createElement(Text, { style: [CS.tdW, { width: 18 }] }, ' '),
         React.createElement(Text, { style: [CS.tdWB, { flex: 7.3 }] }, 'Total TTC'),
         React.createElement(Text, { style: { flex: 2 } }, ''),
-        React.createElement(Text, { style: [CS.tdRWB, { flex: 2 }] }, fmt(totalTTC + (showFrais ? fraisTTC : 0))),
+        React.createElement(Text, { style: [CS.tdRWB, { flex: 2 }] }, fmt(totalTTC + (showFrais ? fraisTTC : 0) + urba.ttc)),
       ),
       // Acomptes (simulation)
       devisR3.length > 0 && React.createElement(View, { style: { marginTop: 14 } },
