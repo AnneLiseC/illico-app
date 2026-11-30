@@ -638,6 +638,7 @@ function FacturationAgentes({ facturesAgente, agenteSelectionnee, setAgenteSelec
                           {d.comN   > 0 && <Row label="Commissions artisans"   value={fmt(d.comN)} />}
                           {d.honN   > 0 && <Row label="Honoraires" value={fmt(d.honN)} />}
                           {d.partN  > 0 && <Row label="Part partenaire"         value={fmt(d.partN)} />}
+                          {d.prestN > 0 && <Row label="Prestations partenaires" value={fmt(d.prestN)} />}
                           {(d.montantF1 === 0 && rep.carryIn === 0) && <span style={{fontSize:12,color:'var(--ink-500)'}}>Aucun gain encaissé ce mois</span>}
                           {Math.abs(rep.carryIn) > 0.01 && rep.fromKey && (() => {
                             const [cy, cm] = rep.fromKey.split('-')
@@ -1638,6 +1639,7 @@ export default function Finances() {
     const partAdminRate  = 1 - partAgenteRate
     const gainAgente = isReel ? r.gainAgenteReel : c.gainsAgentePrevi
     const gainAdmin  = isReel ? r.gainAdminReel  : c.gainsAdminPrevi
+    const chargeOffertAgente = isReel ? r.prestChargeAgenteReel : c.prestChargeAgentePrevi
 
     return (
       <div className="detail-expansion" style={{borderTop:'1px solid var(--ink-100)', padding:'14px 22px 18px', background:'var(--surface-2)'}}>
@@ -1720,6 +1722,13 @@ export default function Finances() {
               <RepartRow label={`Société (${Math.round(partAdminRate * 100)}%)`} value={fmt(gainAdmin)} />
               {partAgenteRate > 0 && (
                 <RepartRow label={`${nomReferente(d)} (${Math.round(partAgenteRate * 100)}%)`} value={fmt(gainAgente)} accent="brand" />
+              )}
+              {/* Prestation offerte par l'agente : vue de l'agente concernée UNIQUEMENT, hors de tout total. */}
+              {!isAdmin && d.referente?.id === profile?.id && chargeOffertAgente > 0 && (
+                <>
+                  <div style={{height:1, background:'var(--ink-200)', margin:'4px 0'}}/>
+                  <RepartRow label="Prestation offerte (payée par vous)" value={`-${fmt(chargeOffertAgente)}`} accent="warn" />
+                </>
               )}
             </div>
           </div>
@@ -2112,14 +2121,18 @@ export default function Finances() {
         { label: 'Commissions illiCO',     r: x.r.comBrut||0 },
         { label: 'Commissions apporteurs', r: x.r.comApporteursBrut||0 },
         { label: 'Honoraires',             r: x.r.honBrut||0 },
+        { label: 'Prestations partenaires (marge)', r: x.r.prestMargeNet||0 },   // sans royalties : brut = net
       ].filter(l => l.r !== 0)
-      // Reversements : apporteur (TOTAL) dans tous les modes ; + parts agents en société.
+      // Reversements : apporteur (TOTAL) dans tous les modes ; + parts agents en société ;
+      // + prestations offertes par la société (ligne affichée seulement si non nulle).
+      const ligneOffertes = (x.r.prestChargeSociete||0) !== 0 ? [{ label: 'Prestations offertes', r: x.r.prestChargeSociete }] : []
       const lignesReversements = isCTP
         ? [
             { label: 'Parts agents',         r: x.r.gainsAgenteReels||0 },
             { label: 'Apporteurs remboursés', r: x.reelApporteur },
+            ...ligneOffertes,
           ]
-        : [{ label: 'Apporteurs remboursés', r: x.reelApporteur }]
+        : [{ label: 'Apporteurs remboursés', r: x.reelApporteur }, ...ligneOffertes]
       const tdL = { padding:'6px 8px', color:'var(--ink-500)' }
       const tdR = { padding:'6px 8px', textAlign:'right' }
       return (
@@ -2143,6 +2156,10 @@ export default function Finances() {
             })}
             <tr style={{background:'var(--surface-2)',borderTop:'1px solid var(--ink-200)'}}><td style={{...tdL,fontWeight:500,color:'var(--ink-700)'}}>Total reversements</td><td style={{...tdR,fontWeight:500,color:'#ef4444'}}>{fmt(x.reelCharges)}</td></tr>
             <tr style={{background:'var(--brand-50)',borderTop:'2px solid #dbeafe'}}><td style={{padding:'8px',fontWeight:700,color:'var(--ink-900)'}}>{isCTP ? 'Résultat net Société' : 'CA généré'}</td><td style={{padding:'8px',textAlign:'right',fontWeight:700,color:x.reelNet >= 0 ? 'var(--brand-800)' : '#dc2626'}}>{fmt(x.reelNet)}</td></tr>
+            {/* Vue agente UNIQUEMENT (ses dossiers), hors de tout total : payée par elle en direct. */}
+            {!isAdmin && (x.r.prestChargeAgente||0) > 0 && (
+              <tr><td style={tdL}>Prestation offerte (payée par vous)</td><td style={{...tdR,color:'#c2410c',fontWeight:500}}>{`-${fmt(x.r.prestChargeAgente)}`}</td></tr>
+            )}
           </tbody>
         </table>
       )
