@@ -57,6 +57,22 @@ export function ligneApporteur(lines, sf, dossier) {
   })
 }
 
+// Mouvements RÉELS des prestations partenaires, datés — règle UNIQUE (CA réel, Finances, F1) :
+//   • marge du facturé (et sa part agente) → à la date de règlement client ;
+//   • charge « offert société » / « offert agente » → à la date de règlement au partenaire.
+// La charge agente est rendue pour être affichée À PART : aucun appelant ne doit l'ajouter
+// au CA, au F1 ni au F2 (l'agente paie le partenaire en direct).
+export function mouvementsPrestations(lignes) {
+  const m = []
+  for (const l of lignes || []) {
+    if (l.dateEncaissement) m.push({ date: l.dateEncaissement, margeNet: l.marge, margeAgente: l.parts.agente, chargeSociete: 0, chargeAgente: 0 })
+    if (l.dateReglementPartenaire && (l.chargeSociete || l.chargeAgente)) {
+      m.push({ date: l.dateReglementPartenaire, margeNet: 0, margeAgente: 0, chargeSociete: l.chargeSociete, chargeAgente: l.chargeAgente })
+    }
+  }
+  return m
+}
+
 // mode 'agence' = net (parts agentes incluses) ; 'societe' = net − parts agentes.
 export function computeCAMensuel(dossiers, annee, mode = 'agence') {
   const soc = mode === 'societe'
@@ -103,10 +119,7 @@ export function computeCAMensuel(dossiers, annee, mode = 'agence') {
     }
     // Prestations partenaires : marge encaissée (partagée) ; charge « offert société » en
     // entier côté société (agente 0). Charge « offert agente » : hors CA.
-    for (const l of fin.prestations.lignes) {
-      if (l.dateEncaissement) add(l.dateEncaissement, l.marge, l.parts.agente)
-      if (l.chargeSociete && l.dateReglementPartenaire) add(l.dateReglementPartenaire, -l.chargeSociete, 0)
-    }
+    for (const mv of mouvementsPrestations(fin.prestations.lignes)) add(mv.date, mv.margeNet - mv.chargeSociete, mv.margeAgente)
   }
   return monthly
 }
@@ -184,10 +197,7 @@ export function computeCABreakdown(dossiers, annee) {
       const ligne = ligneApporteur(apporteurLines, sf, d)
       if (ligne?.totalHT) b.apporteur += ligne.totalHT
     }
-    for (const l of fin.prestations.lignes) {
-      if (l.dateEncaissement && inYear(l.dateEncaissement)) b.prestations += l.marge
-      if (l.chargeSociete && inYear(l.dateReglementPartenaire)) b.prestations -= l.chargeSociete
-    }
+    for (const mv of mouvementsPrestations(fin.prestations.lignes)) if (inYear(mv.date)) b.prestations += mv.margeNet - mv.chargeSociete
   }
   return {
     frais: r2(b.frais), commissions: r2(b.commissions), honoraires: r2(b.honoraires),

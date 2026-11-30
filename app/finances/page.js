@@ -21,7 +21,7 @@ import { calcStatut } from '../lib/dossiers'
 import { Avatar } from '../components/shared'
 import { erreurAffichable } from '../lib/erreurs'
 import { aujourdhuiParis } from '../lib/dates'
-import { ligneApporteur } from '../lib/ca-reel'
+import { ligneApporteur, mouvementsPrestations } from '../lib/ca-reel'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONSTANTES
@@ -325,20 +325,24 @@ function FacturationAgentes({ facturesAgente, agenteSelectionnee, setAgenteSelec
     : null
   const redevParam = agenteActuelle?.redevance_mensuelle_ht   // paramètre, jamais de littéral
 
-  // F1 (agente → CTP) = frais + commissions + honoraires + part partenaire (= gainsAgenteReels)
+  // F1 (agente → CTP) = frais + commissions + honoraires + part partenaire + part de marge
+  //   des prestations partenaires (= gainsAgenteReels)
   // F2 (CTP → agente) = redevance HT datée (param) + apporteur remboursé
+  // La charge « prestation offerte par l'agente » n'entre NI dans le F1 NI dans le F2 :
+  // elle paie le partenaire en direct.
   const calcMois = (annee, mois) => {
     const agg = aggParMois.get(`${annee}-${String(mois).padStart(2, '0')}`) || {}
     const fraisN = round2(agg.fraisAgenteNet || 0)
     const comN   = round2(agg.comAgenteNet || 0)
     const honN   = round2(agg.honAgenteNet || 0)
     const partN  = round2(agg.comApporteursAgenteNet || 0)
-    const montantF1 = round2(fraisN + comN + honN + partN)
+    const prestN = round2(agg.prestMargeAgenteNet || 0)
+    const montantF1 = round2(fraisN + comN + honN + partN + prestN)
     const moisIndex = annee * 12 + (mois - 1)
     const redev = (debutIndex != null && redevParam != null && moisIndex >= debutIndex) ? round2(redevParam) : 0
     const apporteur = round2(agg.apporteurPartAgenteNet || 0)
     const montantF2 = round2(redev + apporteur)
-    return { fraisN, comN, honN, partN, montantF1, redev, apporteur, montantF2 }
+    return { fraisN, comN, honN, partN, prestN, montantF1, redev, apporteur, montantF2 }
   }
 
   // F1/F2 effectif : figé (snapshot factures_agente.montant) si payé, sinon live.
@@ -966,12 +970,20 @@ export default function Finances() {
         f.honorairesPrevi.soldeAmo.royalties
       ),
 
+      // Prestations partenaires (prévi = toutes les lignes, réglées ou non). Hors
+      // honPreviBrut et royaltyPreviActifs (pas d'honoraires, pas de royalties).
+      // La charge « offert agente » reste À PART : jamais dans les gains ci-dessous.
+      prestMargePrevi:         round2(f.prestations.marge),
+      prestChargeSocietePrevi: round2(f.prestations.chargeSociete),
+      prestChargeAgentePrevi:  round2(f.prestations.chargeAgente),
+
       // Gains prévisionnels complets
       gainsAgentePreviTotal: round2(
         (f.frais.net > 0 && d.frais_statut !== 'offerts' ? f.frais.parts.agente : 0) +
         f.commissions.parts.agente +
         f.honorairesPrevi.parts.agente -
-        f.apporteur.parts.agente
+        f.apporteur.parts.agente +
+        f.prestations.parts.agente
       ),
       gainsAdminPreviTotal: round2(
         (f.frais.net > 0 && d.frais_statut !== 'offerts' ? f.frais.net : 0) +
@@ -980,7 +992,9 @@ export default function Finances() {
         ((f.frais.net > 0 && d.frais_statut !== 'offerts' ? f.frais.parts.agente : 0) +
         f.commissions.parts.agente +
         f.honorairesPrevi.parts.agente -
-        f.apporteur.parts.agente)
+        f.apporteur.parts.agente) +
+        f.prestations.parts.admin -
+        f.prestations.chargeSociete
       ),
     }
   }
@@ -991,6 +1005,15 @@ export default function Finances() {
     // cochée côté dossier) → couvre le cas 'rembourse' (frais payés d'avance, déduits
     // du courtage par finance.js). Sans ça, les frais 'rembourse' disparaissaient du réel.
     const fraisEnc = d.frais_statut === 'regle' || getSuivi(d, 'frais_consultation')?.statut_client === 'regle'
+
+    // Prestations partenaires RÉELLES (ca-reel.js : marge à la date de règlement client,
+    // charges à la date de règlement au partenaire). Charge « offert agente » : à part.
+    const mvPrest = mouvementsPrestations(c.finance.prestations.lignes)
+    const sommePrest = (k) => round2(mvPrest.reduce((s, m) => s + m[k], 0))
+    const prestMargeReel         = sommePrest('margeNet')
+    const prestMargeAgenteReel   = sommePrest('margeAgente')
+    const prestChargeSocieteReel = sommePrest('chargeSociete')
+    const prestChargeAgenteReel  = sommePrest('chargeAgente')
 
     if (c.referentEstAdmin) {
       const fraisReel = fraisEnc ? c.fraisNet : 0
@@ -1039,8 +1062,8 @@ export default function Finances() {
         courtR.recognizedRoyalties + (soldeAmoR.hasTranches ? soldeAmoR.recognizedRoyalties : (amoRegle ? c.amoRoyalties : 0))
       )
 
-      const gainAdminReel = round2(fraisReel + honReel + comReelNet + comApporteursReel - apporteurRetire)
-      return { ...c, fraisReel, fraisAgenteReel: 0, honReel, comReelNet, comApporteursReel, apporteurRembourse: apporteurRetire, gainAgenteReel: 0, gainAdminReel, gainsAgenteReels: 0, soldeAmoNet: soldeAmoNetM, soldeAmoAgente: 0, fraisBrutReel, comBruteEncaissee, honReelBrut, royaltyReelle }
+      const gainAdminReel = round2(fraisReel + honReel + comReelNet + comApporteursReel - apporteurRetire + prestMargeReel - prestChargeSocieteReel)
+      return { ...c, fraisReel, fraisAgenteReel: 0, honReel, comReelNet, comApporteursReel, apporteurRembourse: apporteurRetire, gainAgenteReel: 0, gainAdminReel, gainsAgenteReels: 0, soldeAmoNet: soldeAmoNetM, soldeAmoAgente: 0, fraisBrutReel, comBruteEncaissee, honReelBrut, royaltyReelle, prestMargeReel, prestChargeSocieteReel, prestChargeAgenteReel: 0 }
     }
 
     // Frais — HT net si ENCAISSÉ (statut 'regle' OU ligne suivi reçue, cf. fraisEnc)
@@ -1124,8 +1147,10 @@ export default function Finances() {
     // Apporteur client réel = part agente sur les acomptes débloqués (finance.js).
     const apporteurRembourse = c.apporteurAgenteReel
 
-    const gainAgenteReel = round2(fraisAgenteReel + honAgenteReel + comAgenteReel + comApporteursAgente - apporteurRembourse)
-    const gainAdminReel = round2(fraisReel + honReel + comReelNet + comApporteursReel - gainAgenteReel)
+    // Marge des prestations : part agente dans ses gains (→ F1) ; charge « offert société »
+    // côté admin. Charge « offert agente » : prestChargeAgenteReel, HORS gains/F1/F2/CA.
+    const gainAgenteReel = round2(fraisAgenteReel + honAgenteReel + comAgenteReel + comApporteursAgente - apporteurRembourse + prestMargeAgenteReel)
+    const gainAdminReel = round2(fraisReel + honReel + comReelNet + comApporteursReel + prestMargeReel - gainAgenteReel - prestChargeSocieteReel)
 
     return {
       ...c,
@@ -1144,6 +1169,9 @@ export default function Finances() {
       comBruteEncaissee,
       honReelBrut,
       royaltyReelle,
+      prestMargeReel,
+      prestChargeSocieteReel,
+      prestChargeAgenteReel,
     }
   }
 
@@ -1359,6 +1387,9 @@ export default function Finances() {
     comAgenteNet: 0, comApporteursAgenteNet: 0,
     fraisAgenteNet: 0, honAgenteNet: 0,
     apporteurCoutTotalNet: 0, apporteurPartAgenteNet: 0,
+    // Prestations partenaires (sans royalties : brut = net). prestChargeAgente = À PART,
+    // jamais dans gainsAgenteReels, F1, F2 ni CA.
+    prestMargeNet: 0, prestMargeAgenteNet: 0, prestChargeSociete: 0, prestChargeAgente: 0,
     // Bruts (pré-royalty) + royalty agrégée par bucket — AFFICHAGE « CA généré »
     // (façon répartition par chantier). Bucketés à la MÊME date que leur net.
     fraisBrut: 0, comBrut: 0, comApporteursBrut: 0, honBrut: 0, royaltyBucket: 0,
@@ -1479,6 +1510,15 @@ export default function Finances() {
           addToKey(key, 'apporteurPartAgenteNet', ligne.agenteReel, d.id)
         }
       }
+
+      // Prestations partenaires — mêmes dates que le CA réel (ca-reel.js).
+      for (const mv of mouvementsPrestations(c.finance.prestations.lignes)) {
+        const key = getKeyFromDate(mv.date, isAnnee)
+        if (mv.margeNet)      addToKey(key, 'prestMargeNet', mv.margeNet, d.id)
+        if (mv.margeAgente)   addToKey(key, 'prestMargeAgenteNet', mv.margeAgente, d.id)
+        if (mv.chargeSociete) addToKey(key, 'prestChargeSociete', mv.chargeSociete, d.id)
+        if (mv.chargeAgente)  addToKey(key, 'prestChargeAgente', mv.chargeAgente, d.id)
+      }
     })
 
     // Calculer gains agente/admin par bucket
@@ -1486,8 +1526,8 @@ export default function Finances() {
       agg.honReel = round2(agg.courtNet + agg.amoNet)
       agg.comReelNet = agg.comNet
       agg.comApporteursReel = agg.comApporteursNet
-      agg.gainsAgenteReels = round2(agg.fraisAgenteNet + agg.honAgenteNet + agg.comAgenteNet + agg.comApporteursAgenteNet)
-      agg.gainAdminReel = round2(agg.fraisNet + agg.honReel + agg.comReelNet + agg.comApporteursReel - agg.gainsAgenteReels - agg.apporteurCoutTotalNet)    })
+      agg.gainsAgenteReels = round2(agg.fraisAgenteNet + agg.honAgenteNet + agg.comAgenteNet + agg.comApporteursAgenteNet + agg.prestMargeAgenteNet)
+      agg.gainAdminReel = round2(agg.fraisNet + agg.honReel + agg.comReelNet + agg.comApporteursReel + agg.prestMargeNet - agg.gainsAgenteReels - agg.apporteurCoutTotalNet - agg.prestChargeSociete)    })
 
     return Object.entries(map)
       .map(([key, agg]) => [key, { ...agg, dossierIds: Array.from(agg.dossierIds) }])
@@ -1553,10 +1593,11 @@ export default function Finances() {
   // (= résultat net société) ; aligné sur la somme annuelle du compte de résultat société.
   const { totalCAGenere, totalNetCTP } = (() => {
     const keysAnnee = rowsReelScoped.filter(([k]) => k.startsWith(String(anneeEnCours)))
-    const reelProduits = keysAnnee.reduce((s, [, agg]) => s + round2((agg.fraisNet||0) + (agg.comReelNet||0) + (agg.honReel||0) + (agg.comApporteursReel||0)), 0)
+    const reelProduits = keysAnnee.reduce((s, [, agg]) => s + round2((agg.fraisNet||0) + (agg.comReelNet||0) + (agg.honReel||0) + (agg.comApporteursReel||0) + (agg.prestMargeNet||0)), 0)
     const reelApporteur = keysAnnee.reduce((s, [, agg]) => s + (agg.apporteurCoutTotalNet || 0), 0)
+    const reelChargeSociete = keysAnnee.reduce((s, [, agg]) => s + (agg.prestChargeSociete || 0), 0)
     const reelParts = keysAnnee.reduce((s, [, agg]) => s + (agg.gainsAgenteReels || 0), 0)
-    const caGenere = round2(reelProduits - reelApporteur)
+    const caGenere = round2(reelProduits - reelApporteur - reelChargeSociete)
     return { totalCAGenere: caGenere, totalNetCTP: round2(caGenere - reelParts) }
   })()
 
@@ -2036,11 +2077,12 @@ export default function Finances() {
     scopedDossiers.forEach(d => {
       const key = getKeyFromDate(d.date_signature_contrat || d.created_at, false)
       if (!key) return
-      if (!mapPreviMois[key]) mapPreviMois[key] = { frais:0, com:0, comApport:0, hon:0, partAgentes:0, apporteurTotal:0 }
+      if (!mapPreviMois[key]) mapPreviMois[key] = { frais:0, com:0, comApport:0, hon:0, prest:0, partAgentes:0, apporteurTotal:0, prestChargeSociete:0 }
       const c = calculer(d); const M = mapPreviMois[key]
       M.frais = round2(M.frais + c.fraisNetPrevi); M.com = round2(M.com + c.netComTous); M.comApport = round2(M.comApport + c.comApporteursPrevi)
       M.hon = round2(M.hon + c.honPreviNet); M.partAgentes = round2(M.partAgentes + c.gainsAgentePreviTotal)
       M.apporteurTotal = round2(M.apporteurTotal + c.apporteurTotalHT)
+      M.prest = round2(M.prest + c.prestMargePrevi); M.prestChargeSociete = round2(M.prestChargeSociete + c.prestChargeSocietePrevi)
     })
     // Compte de résultat (prévi + réel) d'un mois, selon le mode.
     // CA = produits (nets, royalty embarquée 1×) − apporteur TOTAL [− parts agents en société].
@@ -2048,12 +2090,15 @@ export default function Finances() {
     const comptePourCle = (cle) => {
       const p = mapPreviMois[cle] || {}
       const r = rowsReel.find(([k]) => k === cle)?.[1] || {}
-      const previProduits = round2((p.frais||0) + (p.com||0) + (p.hon||0) + (p.comApport||0))
-      const reelProduits  = round2((r.fraisNet||0) + (r.comReelNet||0) + (r.honReel||0) + (r.comApporteursReel||0))
+      const previProduits = round2((p.frais||0) + (p.com||0) + (p.hon||0) + (p.comApport||0) + (p.prest||0))
+      const reelProduits  = round2((r.fraisNet||0) + (r.comReelNet||0) + (r.honReel||0) + (r.comApporteursReel||0) + (r.prestMargeNet||0))
       const previApporteur = round2(p.apporteurTotal||0)
       const reelApporteur  = apporteurReelVal(r)
-      const previCharges = isCTP ? round2((p.partAgentes||0) + previApporteur) : previApporteur
-      const reelCharges  = isCTP ? round2((r.gainsAgenteReels||0) + reelApporteur) : reelApporteur
+      // Prestation offerte par la société : charge CTP, dans les deux modes (comme l'apporteur).
+      const previChargesBase = round2(previApporteur + (p.prestChargeSociete||0))
+      const reelChargesBase  = round2(reelApporteur + (r.prestChargeSociete||0))
+      const previCharges = isCTP ? round2((p.partAgentes||0) + previChargesBase) : previChargesBase
+      const reelCharges  = isCTP ? round2((r.gainsAgenteReels||0) + reelChargesBase) : reelChargesBase
       return { p, r, previProduits, reelProduits, previApporteur, reelApporteur, previCharges, reelCharges, previNet: round2(previProduits - previCharges), reelNet: round2(reelProduits - reelCharges) }
     }
     const ecart = (pv, rv) => { const e = round2(rv - pv); return <span style={{fontSize:11,fontWeight:500,color:e >= 0 ? '#16a34a' : '#ef4444'}}>{e >= 0 ? '+' : ''}{fmt(e)}</span> }
@@ -2110,7 +2155,7 @@ export default function Finances() {
         const d = scopedDossiers.find(x => x.id === id)
         if (!d) return null
         const aggD = agrégerParPaiement([d], false).find(([k]) => k === cle)?.[1] || {}
-        const htNet = round2((aggD.fraisNet||0) + (aggD.comReelNet||0) + (aggD.honReel||0) + (aggD.comApporteursReel||0))
+        const htNet = round2((aggD.fraisNet||0) + (aggD.comReelNet||0) + (aggD.honReel||0) + (aggD.comApporteursReel||0) + (aggD.prestMargeNet||0))
         return { d, htNet }
       }).filter(Boolean)
     }

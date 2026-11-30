@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { calculatePrestationsPartenaires, calculateDossierFinance } from '../finance.js'
-import { computeCAMensuel, computeCABreakdown, computeRoyalties, computeFactureClient } from '../ca-reel.js'
+import { computeCAMensuel, computeCABreakdown, computeRoyalties, computeFactureClient, mouvementsPrestations } from '../ca-reel.js'
 
 const facture = { id: 'p1', type: 'urbanisme', statut: 'facture', prix_client_ttc: 500, cout_partenaire: 300 }
 const devis = [{ id: 'd1', statut: 'accepte', montant_ht: 10000, montant_ttc: 11000, commission_pourcentage: 0.15, apporteur_inclus: true }]
@@ -187,5 +187,33 @@ describe('computeFactureClient — prestations à leur date_facture', () => {
     ] })], 2026)
     expect(f.prestations).toBe(0)
     expect(f.total).toBe(500)           // les frais seuls
+  })
+})
+
+// ── Mouvements datés (règle unique CA réel / Finances / F1) ──────────────────
+describe('mouvementsPrestations', () => {
+  const lignes = (rows) => calculatePrestationsPartenaires({ part_agente: 0.6, prestations_partenaires: rows }).lignes
+
+  it('facturé réglé : marge + part agente à la date de règlement client', () => {
+    expect(mouvementsPrestations(lignes([{ ...facture, date_reglement_client: '2026-05-12', date_reglement_partenaire: '2026-05-20' }])))
+      .toEqual([{ date: '2026-05-12', margeNet: 116.67, margeAgente: 70, chargeSociete: 0, chargeAgente: 0 }])
+  })
+
+  it('facturé non réglé : aucun mouvement (le paiement à Esquiss ne crée pas de charge)', () => {
+    expect(mouvementsPrestations(lignes([{ ...facture, date_reglement_partenaire: '2026-05-20' }]))).toEqual([])
+  })
+
+  it('offert société : charge société à la date de règlement partenaire', () => {
+    expect(mouvementsPrestations(lignes([{ ...facture, statut: 'offert', offert_par: 'societe', date_reglement_partenaire: '2026-06-01' }])))
+      .toEqual([{ date: '2026-06-01', margeNet: 0, margeAgente: 0, chargeSociete: 300, chargeAgente: 0 }])
+  })
+
+  it('offert agente : charge agente seule (aucune marge, aucune charge société)', () => {
+    expect(mouvementsPrestations(lignes([{ ...facture, statut: 'offert', offert_par: 'agente', date_reglement_partenaire: '2026-06-02' }])))
+      .toEqual([{ date: '2026-06-02', margeNet: 0, margeAgente: 0, chargeSociete: 0, chargeAgente: 300 }])
+  })
+
+  it('offert non réglé au partenaire : aucun mouvement réel', () => {
+    expect(mouvementsPrestations(lignes([{ ...facture, statut: 'offert', offert_par: 'societe' }]))).toEqual([])
   })
 })
