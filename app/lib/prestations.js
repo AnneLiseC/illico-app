@@ -3,6 +3,17 @@
 // payload d'écriture. Pur, testable — l'écran ne fait qu'appeler et écrire le résultat.
 // Les montants (marge, parts) restent l'affaire de finance.js : rien n'est calculé ici.
 
+// Passage facturé → offert sur une prestation DÉJÀ réglée par le client : l'enregistrement
+// effacera ce règlement (contrainte en base). Renvoie la question à poser, ou null si
+// aucune confirmation n'est nécessaire (pas de règlement client, ou pas de passage à offert).
+export function confirmationPassageOffert(prestation, form) {
+  if (prestation?.statut !== 'facture' || form?.statut !== 'offert') return null
+  const d = prestation?.date_reglement_client
+  if (!d) return null
+  const [a, m, j] = String(d).slice(0, 10).split('-')
+  return `Le règlement client du ${j}/${m}/${a} sera effacé. Continuer ?`
+}
+
 // Renvoie { payload } prêt pour insert/update, ou { erreur } (phrase affichable).
 //   form       : { statut, artisan_id, prix_client_ttc, cout_partenaire, offert_par,
 //                  date_facture, date_reglement_client, date_reglement_partenaire }

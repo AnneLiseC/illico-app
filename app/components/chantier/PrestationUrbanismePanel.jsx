@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { aujourdhuiParis } from '../../lib/dates'
 import { erreurAffichable } from '../../lib/erreurs'
-import { preparerPrestation } from '../../lib/prestations'
+import { preparerPrestation, confirmationPassageOffert } from '../../lib/prestations'
 import { URBANISME_PRIX_CLIENT_TTC_DEFAUT, URBANISME_COUT_PARTENAIRE_DEFAUT } from '../../lib/finance'
 
 const formDepuis = (p) => ({
@@ -60,6 +60,8 @@ export default function PrestationUrbanismePanel({ dossierId, prestation, artisa
   const enregistrer = async () => {
     const { payload, erreur } = preparerPrestation(form, { partAgente })
     if (erreur) { setErreur?.(erreur); return }
+    const question = confirmationPassageOffert(prestation, form)
+    if (question && !confirm(question)) return
     setBusy(true)
     const requete = prestation
       ? supabase.from('prestations_partenaires').update(payload).eq('id', prestation.id).select().single()

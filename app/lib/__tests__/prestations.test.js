@@ -2,7 +2,7 @@
 // Saisie d'une prestation partenaire : contrôles et payload (app/lib/prestations.js).
 
 import { describe, it, expect } from 'vitest'
-import { preparerPrestation } from '../prestations.js'
+import { preparerPrestation, confirmationPassageOffert } from '../prestations.js'
 
 const base = { statut: 'facture', artisan_id: 'a1', prix_client_ttc: '500', cout_partenaire: '300', date_facture: '2026-12-01' }
 
@@ -40,5 +40,19 @@ describe('preparerPrestation', () => {
   it("offert par l'agente : refusé si sa part est 0, accepté sinon", () => {
     expect(preparerPrestation({ ...base, statut: 'offert', offert_par: 'agente' }, { partAgente: 0 }).erreur).toMatch(/0 %/)
     expect(preparerPrestation({ ...base, statut: 'offert', offert_par: 'agente' }, { partAgente: 0.5 }).payload.offert_par).toBe('agente')
+  })
+})
+
+describe('confirmationPassageOffert', () => {
+  const regle = { statut: 'facture', date_reglement_client: '2026-12-05' }
+
+  it('facturé réglé → offert : question avec la date au format JJ/MM/AAAA', () => {
+    expect(confirmationPassageOffert(regle, { statut: 'offert' })).toBe('Le règlement client du 05/12/2026 sera effacé. Continuer ?')
+  })
+
+  it('pas de confirmation sans règlement client, sans passage à offert, ou à la création', () => {
+    expect(confirmationPassageOffert({ statut: 'facture', date_reglement_client: null }, { statut: 'offert' })).toBeNull()
+    expect(confirmationPassageOffert(regle, { statut: 'facture' })).toBeNull()
+    expect(confirmationPassageOffert(null, { statut: 'offert' })).toBeNull()
   })
 })
