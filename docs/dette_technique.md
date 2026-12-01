@@ -46,3 +46,21 @@ bascule, avec sa date de facture réelle (saisie manuelle, peut être antérieur
 urbanisme (DP lancée pendant les études mais projet abandonné).
 
 **Correction prévue :** à traiter avec la refonte du module ESTIMO.
+
+---
+
+## DT-3 — Relances de session et montée de version de @supabase/auth-js · repéré le 01/12/2026
+
+**Constat.** Le correctif de session (PR #588) relance le renouvellement du jeton à 5 s,
+15 s puis 30 s après un échec réseau (`app/lib/auth-context.js`, délais dans
+`prochainDelaiRelance`, `app/lib/auth-errors.js`). La version verrouillée de
+`@supabase/auth-js` (2.99.2) réessaie immédiatement : ces relances sont effectives.
+
+**Risque.** Les versions récentes de `@supabase/auth-js` (vu en 2.120) mémorisent un
+échec de renouvellement pendant 60 s (`REFRESH_FAILURE_COOLDOWN_MS`) et renvoient cet
+échec sans rappeler le serveur. Les relances (cumul 5 / 20 / 50 s) tomberaient toutes
+dans cette fenêtre et deviendraient inopérantes.
+
+**À faire lors de toute montée de version au-delà de 2.99 :** revoir les délais
+(relances au-delà de 60 s), et vérifier que le comportement « échec réseau → pas de
+SIGNED_OUT, session conservée » est toujours le même.
