@@ -6,6 +6,8 @@ import { useAuth } from '../../lib/auth-context'
 import { chercherDoublons } from '../../lib/doublons'
 import { erreurAffichable } from '../../lib/erreurs'
 
+const MSG_SESSION_EXPIREE = 'Session expirée : reconnectez-vous.'
+
 const FORMES_JURIDIQUES = ['SCI', 'SARL', 'EURL', 'SAS', 'SASU', 'SA', 'SNC', 'SCEA', 'SCM', 'auto-entrepreneur / micro-entreprise', 'EI']
 
 export default function NouveauClient() {
@@ -53,11 +55,15 @@ export default function NouveauClient() {
 
     const init = async () => {
       // Récupérer tous les profils agente/admin (agence_id nécessaire pour D18)
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('profiles')
         .select('id, prenom, nom, role, agence_id')
         .in('role', ['admin', 'agente'])
       setProfiles(data || [])
+      // Avec une session valide, la liste contient TOUJOURS au moins la personne connectée
+      // (RLS : sa propre ligne). Vide ou en erreur = session expirée (requête partie en
+      // anonyme) : on le dit, au lieu d'un menu vide puis d'un « Agence introuvable ».
+      if (error || !(data || []).length) setErreur(MSG_SESSION_EXPIREE)
 
       // Pré-sélectionner l'utilisateur connecté + défaut agence = vue active.
       setForm(f => ({ ...f, referente: profile.id, agence_id: agenceActive || '' }))
@@ -69,6 +75,7 @@ export default function NouveauClient() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (profiles.length === 0) { setErreur(MSG_SESSION_EXPIREE); return }
     setLoading(true)
     setErreur('')
 

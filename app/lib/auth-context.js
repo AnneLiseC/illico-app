@@ -2,7 +2,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from './supabase'
 import { isSuperAdminEmail } from './super-admin'
-import { estErreurAuth } from './auth-errors'
+import { estErreurAuth, sessionAVerifier, issueRenouvellementEchoue, prochainDelaiRelance } from './auth-errors'
 
 const AuthContext = createContext(null)
 
@@ -205,28 +205,61 @@ export function AuthProvider({ children }) {
     return () => subscription.unsubscribe()
   }, [fetchProfile])
 
-  // Onglet laissé ouvert longtemps (onglet épinglé, appli inactive) : le timer
-  // d'auto-refresh Supabase est suspendu quand l'onglet est masqué → au retour, le
-  // token access peut être expiré. getSession()/getUser() renvoient alors l'ancien
-  // token → 401 sur N'IMPORTE QUELLE action (DB, storage, /api/*). Au retour au
-  // premier plan, on rafraîchit la session si le token est expiré (ou < 2 min), pour
-  // que TOUTES les manipulations repartent avec un token valide.
+  // Onglet laissé ouvert longtemps, PC sorti de veille : le timer d'auto-refresh
+  // Supabase est suspendu → au retour, le token access peut être expiré.
+  //
+  // Bug du 01/12/2026 : si le renouvellement échoue pour une raison RÉSEAU (Wi-Fi pas
+  // encore remonté au réveil), supabase-js garde la session expirée et n'émet AUCUN
+  // événement : onAuthStateChange ne voit rien, l'utilisatrice reste « connectée » à
+  // l'écran, mais getSession() rend null et chaque requête part en anonyme → la RLS
+  // renvoie des listes VIDES sans erreur (ex. aucune référente dans « Nouveau client »).
+  //
+  // Vérification au retour au premier plan, au focus ET au retour du réseau (réveil) :
+  //   session valide > 2 min      → rien ;
+  //   sinon renouvellement        → réussi : rien ; échec réseau : relances automatiques
+  //                                 à 5 s, 15 s, 30 s (navigateur en ligne), puis au
+  //                                 prochain événement ; sinon : déconnexion locale →
+  //                                 SIGNED_OUT → user/profil à null → retour au login.
+  // Les relances sont annulées si la session est renouvelée ou si l'onglet passe en
+  // arrière-plan ; un nouvel événement (focus, retour réseau…) repart de zéro.
   useEffect(() => {
-    const rafraichirSiPresExpiration = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+    let relance = null       // minuteur de la prochaine relance automatique
+    let tentatives = 0       // relances déjà programmées depuis le dernier événement
+    const annulerRelance = () => { if (relance) { clearTimeout(relance); relance = null } }
+
+    const verifierSession = async (estRelance = false) => {
+      if (!estRelance) { annulerRelance(); tentatives = 0 }
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') { annulerRelance(); return }
+      if (!prevUserIdRef.current) return                       // personne de connecté à l'écran
+      const enLigne = typeof navigator === 'undefined' || navigator.onLine !== false
+      if (!enLigne) return                                      // 'online' relancera
       try {
         const { data: { session } } = await supabase.auth.getSession()
-        const expMs = session?.expires_at ? session.expires_at * 1000 : 0
-        if (session && expMs && expMs <= Date.now() + 120_000) {
-          await supabase.auth.refreshSession()
+        if (!sessionAVerifier(session, Date.now())) { annulerRelance(); return }
+        const { data, error } = await supabase.auth.refreshSession()
+        if (data?.session) { annulerRelance(); tentatives = 0; return }
+        if (issueRenouvellementEchoue(error) === 'reessayer') {
+          const delai = prochainDelaiRelance(tentatives, enLigne)
+          if (delai !== null) {
+            tentatives += 1
+            relance = setTimeout(() => { relance = null; verifierSession(true) }, delai)
+          }
+          return
         }
-      } catch { /* refresh token mort : onAuthStateChange gèrera la déconnexion */ }
+        annulerRelance()
+        await supabase.auth.signOut({ scope: 'local' })
+      } catch { /* erreur inattendue : le prochain événement réessaiera */ }
     }
-    document.addEventListener('visibilitychange', rafraichirSiPresExpiration)
-    window.addEventListener('focus', rafraichirSiPresExpiration)
+    // Les écouteurs reçoivent un Event en argument : on ne le passe pas à verifierSession.
+    const surEvenement = () => verifierSession(false)
+    document.addEventListener('visibilitychange', surEvenement)
+    window.addEventListener('focus', surEvenement)
+    window.addEventListener('online', surEvenement)
     return () => {
-      document.removeEventListener('visibilitychange', rafraichirSiPresExpiration)
-      window.removeEventListener('focus', rafraichirSiPresExpiration)
+      annulerRelance()
+      document.removeEventListener('visibilitychange', surEvenement)
+      window.removeEventListener('focus', surEvenement)
+      window.removeEventListener('online', surEvenement)
     }
   }, [])
 
